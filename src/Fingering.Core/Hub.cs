@@ -35,7 +35,7 @@ public sealed class Job
     }
 }
 
-public sealed class Hub
+public sealed partial class Hub
 {
     public readonly Store Store;
     public readonly DumpStore Dumps;
@@ -131,6 +131,13 @@ public sealed class Hub
     });
 
     // ---- info & jam ----
+    // TAFSIRAN: urutan indeks FK_GetProductData menurut SDK FK.
+    static string ProductLabel(string key) => key switch
+    {
+        "p1" => "nomor seri", "p3" => "kode produk", "p4" => "nama produk", "p5" => "situs web",
+        "p6" => "tanggal produksi", "p7" => "dikirim ke", _ => key,
+    };
+
     public Job InfoJob(long deviceId) => Session(deviceId, "info", async (d, c, info, j) =>
     {
         j.Line($"dialek=\"{info.Dialect}\" versi=0x{info.Version:X4}");
@@ -141,9 +148,9 @@ public sealed class Hub
             var p = await c.Product();
             Dump(d, "product", p.Raw);
             foreach (var k in new[] { "p1", "p3", "p4", "p5", "p6", "p7" })
-                if (p.Strings[k] != "") j.Line($"produk {k} = \"{p.Strings[k]}\"");
-            j.Line($"produk p2 = {p.Number}");
-            if (p.Strings["p1"] != "") sum.Add("p1=" + p.Strings["p1"]);
+                if (p.Strings[k] != "") j.Line($"{ProductLabel(k)}: {p.Strings[k]}");
+            j.Line($"nomor backup: {p.Number}");
+            if (p.Strings["p1"] != "") sum.Add("seri " + p.Strings["p1"]);
         }
         catch (Exception e) when (e is FkException or TimeoutException) { j.Line($"data produk gagal: {e.Message}"); }
         try
@@ -505,7 +512,7 @@ public sealed class Hub
     /// MENGOSONGKAN semua user + sidik jari di mesin (log presensi tidak disentuh). Pengaman: (1) harus diizinkan di Setelan ("allow_empty_enroll", bawaan mati);
     /// (2) hanya dialek 13_1; (3) setiap user: nama dibaca dan SEMUA data enroll (jari, sandi, kartu) diunduh ke database dan diverifikasi ada;
     /// (4) bila ada satu pun yang gagal dibaca, TIDAK ada yang dihapus; baru (5) perintah 0xC1; (6) hasil diperiksa: daftar user mesin harus kosong.
-    /// CATATAN: cadangan tersimpan di database tetapi aplikasi ini BELUM bisa menulis balik sidik jari ke mesin (hanya sandi/kartu).
+    /// CATATAN: tulis balik sidik jari (RestoreFingers) belum teruji di mesin asli.
     /// </summary>
     public Job EmptyEnroll(long deviceId) => Session(deviceId, "kosongkan-user", async (d, c, info, j) =>
     {
@@ -592,18 +599,25 @@ public sealed class Hub
         }
     }
 
+    public static bool AutoRetryDue(IReadOnlyDictionary<long, DateTime> tried, Device d, DateTime now) =>
+        !tried.TryGetValue(d.Id, out var last) || now - last >= TimeSpan.FromMinutes(d.PullIntervalMin);
+
     /// <summary>Memeriksa tiap 30 detik mesin yang jatuh tempo.</summary>
     public async Task RunScheduler(CancellationToken ct)
     {
         using var t = new PeriodicTimer(TimeSpan.FromSeconds(30));
+        // Tarik yang gagal tidak mengubah last_pull_at; ingat percobaan terakhir agar mesin mati tidak diulang tiap 30 detik.
+        var tried = new Dictionary<long, DateTime>();
         while (await t.WaitForNextTickAsync(ct))
         {
             foreach (var d in Store.Devices())
             {
-                if (!d.Enabled || d.PullIntervalMin <= 0) continue;
+                if (!d.Enabled || d.PullIntervalMin <= 0 || !AutoRetryDue(tried, d, DateTime.Now)) continue;
                 bool due = d.LastPullAt == "" || !DateTime.TryParseExact(d.LastPullAt, Store.TimeFmt, CultureInfo.InvariantCulture, DateTimeStyles.None, out var lp)
                     || DateTime.Now - lp >= TimeSpan.FromMinutes(d.PullIntervalMin);
-                if (due && LockOf(d.Id).CurrentCount > 0) PullNew(d.Id, "auto");
+                if (!due || LockOf(d.Id).CurrentCount == 0) continue;
+                tried[d.Id] = DateTime.Now;
+                PullNew(d.Id, "auto");
             }
         }
     }

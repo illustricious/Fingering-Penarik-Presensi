@@ -20,6 +20,14 @@ Jenis verifikasi diambil dari setiap transaksi scanlog. Kolom **Password** di me
 - **Riwayat dan rekap.** Pemetaan dihitung saat membaca log FK atau impor Personnel. Kode mentah tetap terlihat dan ikut CSV. Kode kosong, nol, tak dikenal, serta sumber yang belum dipetakan tampil sebagai **Tidak diketahui**. Persentase per PIN membagi jumlah transaksi yang melibatkan password dengan semua transaksi pada filter pegawai, mesin dan tanggal. Jumlah metode yang tidak diketahui juga ditampilkan.
 - **Cakupan verifikasi.** Bukti kode berasal dari log historis, trace perangkat yang sudah ada, parser SDK dan dokumentasi. API cloud memakai kode berbeda (4=wajah, 6=vein), yang hanya diterapkan untuk baris protokol cloud. Pemetaan model wajah FK berbasis konversi SDK lama dan belum diuji dengan scan wajah fisik. Dukungan tetap terbatas pada layout FK yang dikenal aplikasi.
 
+## Versi 1.3.0 - log admin dan pulihkan sidik jari
+
+Bongkar kelas CIF13_1 di FKAttend.dll: super log = status 7 + perintah 0xA3, rekaman 72 byte; tulis template jari = 0x98 dengan rekaman 0x674 byte (jalur StringID). SetRealTimeInfo dan Get/SetVerifyMode hanya fungsi kosong untuk 13_1, jadi tidak dibuat. Label data produk adalah TAFSIRAN urutan SDK. Fitur baru hanya lulus SIMULATOR; asumsi bahwa rekaman hasil baca bisa ditulis balik apa adanya belum terbukti di mesin.
+
+## Versi 1.2.1 - perbaikan metode verifikasi C48
+
+Pemilik melaporkan scan jari tampil sebagai password. Parser C48 (dialek 13_1) mengambil metode dari byte 43; yang benar VerifyMode 32-bit di offset 44 (0x10000000 = fingerprint), sepola dengan B20. Byte 43 kini disimpan sebagai status in/out (TAFSIRAN). Baris lama diperbaiki otomatis saat database dibuka. Menunggu konfirmasi pemilik dengan scan di mesin asli. Keterangan byte 43 pada bagian di bawah sudah tidak berlaku.
+
 ## Versi 1.2.0 - 7 Desember 2026
 
 Record password dari mesin asli (dialek 13_1) berisi 0 pada byte jenis (offset 32), bukan 10, sehingga sebelumnya ditolak. Setelah diterima, HS3760 di offset 52 cocok dan pemilik mengonfirmasi password terbaca. Kolom password digabung ke tabel Pegawai. Installer Windows kini memakai .NET 10 Runtime sistem. Catatan di bawah yang menyebut dekripsi belum terkonfirmasi berlaku untuk versi sebelumnya; format HS4720 lama tetap belum terkonfirmasi.

@@ -90,6 +90,12 @@ public sealed partial class Store : IDisposable
             has_password INTEGER NOT NULL, raw_data BLOB, fetched_at TEXT NOT NULL,
             attempted_at TEXT NOT NULL, error TEXT NOT NULL DEFAULT '',
             PRIMARY KEY(device_id,pin));");
+        // Sampai 1.2.0 parser C48 menukar dua kolom: verify_mode berisi byte 43 dan inout_mode berisi kode metode (byte 47).
+        // Kode metode bernilai >= 0x10, jadi baris tertukar mudah dikenali dan perbaikan ini aman diulang.
+        Exec(@"UPDATE punch SET inout_mode=verify_mode,
+                 verify_mode=CASE inout_mode WHEN 16 THEN 1 WHEN 32 THEN 2 WHEN 48 THEN 3 WHEN 18 THEN 4
+                                             WHEN 19 THEN 5 WHEN 33 THEN 6 WHEN 49 THEN 7 WHEN 50 THEN 9 END
+               WHERE source IN ('pull','realtime') AND inout_mode IN (16,32,48,18,19,33,49,50)");
     }
 
     public void Dispose() => db.Dispose();

@@ -6,6 +6,27 @@ namespace Fingering.Tests;
 public class VerificationTests
 {
     [Fact]
+    public void ReopeningRepairsSwappedC48RowsOnlyOnce()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "fing-swap-" + Guid.NewGuid().ToString("N") + ".db");
+        var at = new DateTime(2026, 10, 16);
+        using (var store = new Store(path))
+        {
+            var device = store.SaveDevice(new Device { Host = "127.0.0.1" });
+            store.InsertPunches(device, store.StartRun(device), "pull", [new("1", at, 2, 0x10, 0), new("2", at, 1, 0x20, 0)]);
+        }
+        for (int i = 0; i < 2; i++)
+        {
+            using var store = new Store(path);
+            var rows = store.Punches(new PunchFilter()).rows.ToDictionary(r => r.Pin);
+            Assert.Equal((1L, 2), (rows["1"].Verify!.Value, rows["1"].InOut));
+            Assert.Equal((2L, 1), (rows["2"].Verify!.Value, rows["2"].InOut));
+        }
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        File.Delete(path);
+    }
+
+    [Fact]
     public void HistoryAndRecapUseExistingCodesWithTheirSourceAndFilters()
     {
         using var store = new Store(":memory:");

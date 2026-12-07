@@ -49,7 +49,7 @@ public static partial class Layouts
     static uint U32(ReadOnlySpan<byte> b, int o) => BinaryPrimitives.ReadUInt32LittleEndian(b[o..]);
     static ushort U16(ReadOnlySpan<byte> b, int o) => BinaryPrimitives.ReadUInt16LittleEndian(b[o..]);
 
-    // CIF11/12/14 records use the packed VerifyMode values understood by FKAttend.dll.
+    // B20 and C48 records use the packed VerifyMode values understood by FKAttend.dll.
     static int NormalizeVerifyMode(uint value) => value switch
     {
         0x10000000 => 1, // fingerprint
@@ -121,7 +121,7 @@ public static partial class Layouts
         new("C48", 48, "CIF13_1 (ID teks 32 byte) — terbukti dari trace Revo W-230N", b =>
         {
             var t = PackedTime(U32(b, 36), b[35]); var id = IdText(b[..32]);
-            return t is { } at && id != "" && id != "0" ? new Punch(id, at, b[43], b[47], (int)(U32(b, 40) & 0xffffff)) : null;
+            return t is { } at && id != "" && id != "0" ? new Punch(id, at, NormalizeVerifyMode(U32(b, 44)), b[43], (int)(U32(b, 40) & 0xffffff)) : null;
         }),
         new("G8", 8, "Gen tipe 1", b =>
         {

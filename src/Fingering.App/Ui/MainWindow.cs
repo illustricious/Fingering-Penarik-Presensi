@@ -309,6 +309,7 @@ public sealed partial class MainWindow : Window
         {
             if (await Confirm("Mengunduh data sidik jari (biometrik) ke database lokal. Lanjut?")) Run(() => App.Hub.Fingerprints(d.Id));
         }, "white"));
+        adv.Children.Add(Neo.Btn("LOG ADMIN MESIN", () => Run(() => App.Hub.AdminLogReport(d.Id)), "white"));
         adv.Children.Add(Neo.Btn("SINKRON JAM MESIN", async () =>
         {
             if (await Confirm("Ini MENGUBAH jam di mesin menjadi jam komputer ini. Lanjut?")) Run(() => App.Hub.Clock(d.Id, true));
@@ -316,6 +317,7 @@ public sealed partial class MainWindow : Window
         if (App.Store.Setting("allow_users", "0") == "1")
         {
             adv.Children.Add(Neo.Btn("+ USER DI MESIN", () => AddUserDialog(d), "yellow"));
+            adv.Children.Add(Neo.Btn("PULIHKAN SIDIK JARI", () => RestoreFingerDialog(d), "yellow"));
             adv.Children.Add(Neo.Btn("UBAH NAMA USER", () => RenameUserDialog(d), "yellow"));
             adv.Children.Add(Neo.Btn("HAPUS USER DI MESIN", () => DeleteUserDialog(d), "red"));
         }
@@ -329,8 +331,8 @@ public sealed partial class MainWindow : Window
             adv.Children.Add(Neo.Btn("KOSONGKAN SEMUA USER DI MESIN", async () =>
             {
                 if (await ConfirmDanger($"SEMUA user, sidik jari, sandi dan kartu di mesin \"{d.Name}\" akan DIKOSONGKAN (log presensi tidak ikut terhapus). " +
-                        "Data enroll dicadangkan ke database PC lebih dulu, tetapi aplikasi ini BELUM bisa menulis balik sidik jari ke mesin; " +
-                        "setelah ini orang harus didaftarkan ulang di mesin.", d.Name, "nama mesin"))
+                        "Data enroll dicadangkan ke database PC lebih dulu, dan tulis balik sidik jari BELUM teruji di mesin asli; " +
+                        "anggap orang harus didaftarkan ulang di mesin.", d.Name, "nama mesin"))
                     Run(() => App.Hub.EmptyEnroll(d.Id));
             }, "red"));
         var more = Neo.Btn("OPSI LANJUTAN ▼", () => { }, "white");
@@ -830,6 +832,30 @@ public sealed partial class MainWindow : Window
         body.Children.Add(Neo.Text(title, 22, FontWeight.Black));
         w.Content = Neo.Frame(w, body, w.Title ?? "", false, true);
         return w;
+    }
+
+    void RestoreFingerDialog(Device target)
+    {
+        var w = SmallDialog("Pulihkan sidik jari ke " + target.Name, out var p);
+        var devices = App.Store.Devices();
+        var source = Neo.Combo(devices.Select(x => $"{x.Name} · {x.Host}"), Math.Max(0, devices.FindIndex(x => x.Id == target.Id)), 300);
+        var pin = Neo.Field("", "PIN user");
+        p.Children.Add(Neo.Text("Menulis ke mesin. Sumbernya cadangan hasil UNDUH SIDIK JARI. User yang sudah punya jari tidak ditimpa. Belum teruji di mesin asli: coba satu user percobaan dulu.", 13, FontWeight.SemiBold, "#444444", true));
+        p.Children.Add(Neo.Labeled("Cadangan dari mesin", source));
+        p.Children.Add(Neo.Labeled("PIN", pin));
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        row.Children.Add(Neo.Btn("LANJUT", async () =>
+        {
+            var id = pin.Text?.Trim() ?? "";
+            if (id == "" || source.SelectedIndex < 0) return;
+            var from = devices[source.SelectedIndex];
+            w.Close();
+            if (await Confirm($"Tulis sidik jari PIN {id} (cadangan {from.Name}) ke mesin {target.Name}?"))
+                Run(() => App.Hub.RestoreFingers(target.Id, from.Id, id));
+        }, "yellow"));
+        row.Children.Add(Neo.Btn("BATAL", w.Close, "white"));
+        p.Children.Add(row);
+        _ = w.ShowDialog(this);
     }
 
     void AddUserDialog(Device d)

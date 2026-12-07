@@ -26,11 +26,12 @@ public class FkTests
         Assert.NotNull(p);
         Assert.Equal("173", p!.Pin);
         Assert.Equal(new DateTime(2026, 10, 16, 15, 19, 27), p.At);
-        Assert.Equal(2, p.Verify);
+        Assert.Equal(1, p.Verify);   // 0x10 di byte 47 = fingerprint
+        Assert.Equal(2, p.InOut);
         using var store = new Store(":memory:");
         long device = store.SaveDevice(new Device { Host = "127.0.0.1", Model = "Revo W-230N" });
         store.InsertPunches(device, store.StartRun(device), "pull", [p]);
-        Assert.Equal(VerificationMethod.Password, Assert.Single(store.Punches(new()).rows).Verification);
+        Assert.Equal(VerificationMethod.Fingerprint, Assert.Single(store.Punches(new()).rows).Verification);
         new byte[] { 0x01, 0x00, 0x00, 0x12, 0xFA, 0xA1, 0xB0, 0x2A, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x10 }.CopyTo(rec, 32);
         Assert.Equal(new DateTime(2026, 10, 16, 21, 10, 18), Layouts.ByName("C48")!.Parse(rec)!.At);
     }

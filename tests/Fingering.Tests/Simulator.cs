@@ -16,7 +16,8 @@ public sealed class Simulator : IDisposable
     public uint CommunicationKey;
     public int SetClockCalls, ClearCalls, DeleteCalls, EmptyCalls;
     public bool RefuseEnrollRead;         // meniru mesin menolak membaca data enroll (cadangan harus gagal)
-    public sealed class SimUser { public string Id = "", Name = ""; public int Priv; public ushort Mask; public byte[] PasswordBytes = []; public bool RefusePassword; }
+    public sealed class SimUser { public string Id = "", Name = ""; public int Priv; public ushort Mask; public byte[] PasswordBytes = []; public bool RefusePassword; public Dictionary<int, byte[]> FingerData = []; }
+    public byte[] AdminLogData = [];
     public int PasswordReadCalls;
     public readonly System.Collections.Concurrent.ConcurrentDictionary<byte, int> CommandCounts = new();
     public readonly List<SimUser> Roster = [];
@@ -109,6 +110,7 @@ public sealed class Simulator : IDisposable
         var tmp = new byte[4096];
         byte[] rangeData = [];
         string pending = "";
+        var enrollBuffer = new List<byte>();
         int pendingTag = 0;
         async Task<bool> Fill(int n)
         {
@@ -138,7 +140,7 @@ public sealed class Simulator : IDisposable
                 {
                     case Cmd.Login: if (param != CommunicationKey) code = 0; break;
                     case Cmd.Status:
-                        val = param switch { 8 => (uint)Records, 6 => (uint)(Records / 10), 2 => (uint)Roster.Count, 1 => 0, _ => val };
+                        val = param switch { 8 => (uint)Records, 6 => (uint)(Records / 10), 2 => (uint)Roster.Count, 1 => 0, 7 => (uint)(AdminLogData.Length / MachineExtras.AdminLogSize), _ => val };
                         break;
                     case Cmd.Info:
                         if (param == 0)
@@ -150,6 +152,7 @@ public sealed class Simulator : IDisposable
                         else { data = new byte[64]; Encoding.ASCII.GetBytes("{CommunicationInterfaceId:" + Dialect[Layout] + ",Serial:SIM0001}").CopyTo(data, 0); }
                         data = Slice(data, idx, ln);
                         break;
+                    case Cmd.AdminLog: data = Slice(AdminLogData, idx, ln); break;
                     case Cmd.ReadAll: data = Slice(logs, idx, ln); break;
                     case Cmd.RangeSet:
                         if (RejectRange) { code = 0; val = 3; break; }
@@ -182,6 +185,7 @@ public sealed class Simulator : IDisposable
                                 d[32] = 10; d[50] = (byte)user.Priv;
                                 user.PasswordBytes.AsSpan(0, Math.Min(32, user.PasswordBytes.Length)).CopyTo(d.AsSpan(52));
                             }
+                            else if (Roster.FirstOrDefault(u => u.Id == pending)?.FingerData.GetValueOrDefault(pendingTag) is { } stored) d = stored;
                             else for (int i = 0; i < d.Length; i++) d[i] = (byte)(i + pendingTag);
                             data = Slice(d, idx, ln);
                         }
@@ -195,8 +199,18 @@ public sealed class Simulator : IDisposable
                         break;
                     case Cmd.PutEnroll:
                         {
+                            if (idx == 0) enrollBuffer.Clear();
+                            enrollBuffer.AddRange(body);
+                            if (enrollBuffer.Count != 84 && enrollBuffer.Count != MachineExtras.FingerRecordSize) break;
+                            body = [.. enrollBuffer];
                             var id = Encoding.ASCII.GetString(body, 0, 32).TrimEnd('\0');
-                            if (Roster.All(r => r.Id != id)) Roster.Add(new SimUser { Id = id, Priv = body[50], Mask = 1 });
+                            if (Roster.All(r => r.Id != id)) Roster.Add(new SimUser { Id = id, Priv = body[50], Mask = (ushort)(body[32] == 10 ? 1 : 0) });
+                            if (body[32] < 10)
+                            {
+                                var owner = Roster.First(r => r.Id == id);
+                                owner.FingerData[body[32]] = body.ToArray();
+                                owner.Mask = (ushort)((owner.Mask & ~(0xf << 3)) | owner.FingerData.Count << 3);
+                            }
                             if (body[32] == 10)
                             {
                                 var user = Roster.First(r => r.Id == id);

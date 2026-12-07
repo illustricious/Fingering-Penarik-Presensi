@@ -48,6 +48,7 @@ public sealed partial class MainWindow
         Place(Neo.Btn("+ TAMBAH", () => EditEmployee(null), "green"));
         root.Children.Add(bar);
 
+        var known = App.Store.Employees("").Select(e => e.Pin).ToHashSet();
         const string columns = "90,*,130,140,90,170,240";
         var list = new StackPanel { MinWidth = 1080 };
         void Fill()
@@ -55,7 +56,6 @@ public sealed partial class MainWindow
             list.Children.Clear();
             var text = q.Text?.Trim() ?? "";
             var emps = App.Store.Employees(text);
-            var known = App.Store.Employees("").Select(e => e.Pin).ToHashSet();
             // User yang ada di mesin tetapi belum masuk daftar pegawai tetap ditampilkan.
             var rows = emps.Select(e => (pin: e.Pin, emp: (Employee?)e))
                 .Concat(passwords.Values.Where(p => !known.Contains(p.Pin) &&

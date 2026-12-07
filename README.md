@@ -56,11 +56,11 @@ Workflow [Build packages](.github/workflows/build.yml) menjalankan tes, build da
 
 | Target | Hasil |
 |---|---|
-| Windows Intel/AMD x64 | `Fingering-1.2.0-win-x64.exe` (portable) |
-| Windows ARM64 | `Fingering-1.2.0-win-arm64.exe` (portable) |
-| Linux x64 | `fingering_1.2.0_amd64.deb`, `fingering-1.2.0-1.x86_64.rpm` |
-| Mac Apple Silicon | `Fingering-1.2.0-osx-arm64.dmg` |
-| Mac Intel | `Fingering-1.2.0-osx-x64.dmg` |
+| Windows Intel/AMD x64 | `Fingering-1.3.0-win-x64.exe` (portable) |
+| Windows ARM64 | `Fingering-1.3.0-win-arm64.exe` (portable) |
+| Linux x64 | `fingering_1.3.0_amd64.deb`, `fingering-1.3.0-1.x86_64.rpm` |
+| Mac Apple Silicon | `Fingering-1.3.0-osx-arm64.dmg` |
+| Mac Intel | `Fingering-1.3.0-osx-x64.dmg` |
 
 Setiap artifact paket menyertakan checksum SHA-256. Versi mengikuti `src/Fingering.App/Fingering.App.csproj`. DMG memakai tanda tangan **ad-hoc**, belum Developer ID/notarized; Gatekeeper dapat meminta persetujuan untuk aplikasi unduhan. Notarization memerlukan akun/sertifikat Apple Developer pemilik proyek.
 
