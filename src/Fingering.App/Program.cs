@@ -31,7 +31,44 @@ static class Program
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "illustricious", "Fingering");
         var ex = Array.IndexOf(args, "--export");
         if (ex >= 0 && ex + 3 < args.Length) { Environment.ExitCode = HeadlessExport(args[ex + 1], args[ex + 2], args[ex + 3], args); return; }
+        if (Array.IndexOf(args, "--inactive-days") >= 0) { Environment.ExitCode = HeadlessInactive(args); return; }
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+    }
+
+    /// <summary>
+    /// Fingering.exe --user ID --password SANDI --inactive-days 30 --device 1 [--include-never] [--out laporan.txt] : LAPORAN user tidak aktif (baca-saja).
+    /// Tambah --delete --confirm N untuk MENGHAPUS dari mesin (N = jumlah dari laporan; wajib izin "allow_users" di Setelan).
+    /// </summary>
+    static int HeadlessInactive(string[] args)
+    {
+        try
+        {
+            if (!int.TryParse(Arg(args, "--inactive-days"), out var days)) throw new InvalidOperationException("--inactive-days butuh angka");
+            if (!long.TryParse(Arg(args, "--device"), out var dev)) throw new InvalidOperationException("--device ID wajib (lihat ID di tab mesin)");
+            byte[]? key = null;
+            if (Fingering.Core.Vault.Exists(DataDir))
+                key = Fingering.Core.Vault.Unlock(DataDir, Arg(args, "--user") ?? "", Arg(args, "--password") ?? "")
+                    ?? throw new InvalidOperationException("login salah (pakai --user ID --password SANDI)");
+            using var store = new Fingering.Core.Store(key != null ? DbPath : Path.Combine(DataDir, "presensi.db"), key);
+            using var dumps = new Fingering.Core.DumpStore(DumpPath, key);
+            var hub = new Fingering.Core.Hub(store, dumps);
+            var never = args.Contains("--include-never");
+            Fingering.Core.Job job;
+            if (args.Contains("--delete"))
+            {
+                if (!int.TryParse(Arg(args, "--confirm"), out var n)) throw new InvalidOperationException("--delete butuh --confirm <jumlah user dari laporan>");
+                job = hub.DeleteInactive(dev, days, n, never);
+            }
+            else job = hub.InactiveReport(dev, days, never);
+            while (!job.Done) Thread.Sleep(100);
+            Console.WriteLine(job.Log);
+            var outFile = Arg(args, "--out");
+            if (outFile != null) File.WriteAllText(outFile, job.Log);
+            if (job.Error != "") { Console.Error.WriteLine(job.Error); return 1; }
+            Console.WriteLine(job.Summary);
+            return 0;
+        }
+        catch (Exception e) { Console.Error.WriteLine(e.Message); return 1; }
     }
 
     static string? Arg(string[] args, string name) { var k = Array.IndexOf(args, name); return k >= 0 && k + 1 < args.Length ? args[k + 1] : null; }

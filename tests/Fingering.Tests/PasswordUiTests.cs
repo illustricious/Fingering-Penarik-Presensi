@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Fingering;
 using Fingering.Core;
@@ -22,8 +23,30 @@ public class PasswordTestAppBuilder
 
 public class PasswordUiTests
 {
+    static void CheckVerificationHistory(MainWindow window, long device, Action<string> click)
+    {
+        App.Store.UpsertEmployee("01", "", "Ayu", 1);
+        var day = new DateTime(2026, 10, 16);
+        App.Store.InsertPunches(device, App.Store.StartRun(device), "pull",
+            [new("01", day, 1, 0, 0), new("01", day.AddSeconds(1), 2, 0, 0), new("01", day.AddSeconds(2), 0, 0, 0)]);
+        TextBlock[] Labels() => window.GetVisualDescendants().OfType<TextBlock>().ToArray();
+        click("PRESENSI");
+        var method = window.GetVisualDescendants().OfType<ComboBox>().Single(b => b.SelectedItem as string == "Semua metode");
+        var password = Assert.Single(Labels(), t => t.Text == "Password");
+        var row = password.FindAncestorOfType<Border>();
+        var color = Assert.IsAssignableFrom<Avalonia.Media.ISolidColorBrush>(row?.Background);
+        Assert.Equal(Avalonia.Media.Color.Parse("#FFE4E8"), color.Color);
+        Assert.Contains(Labels(), t => t.Text == "Tidak diketahui");
+        method.SelectedItem = "Password";
+        click("CARI");
+        Assert.DoesNotContain(Labels(), t => t.Text is "Fingerprint" or "Tidak diketahui");
+        click("REKAP PASSWORD");
+        Assert.Contains(Labels(), t => t.Text == "Rekap penggunaan password");
+        Assert.Contains(Labels(), t => t.Text == $"{100.0 / 3:N2}%");
+    }
+
     [AvaloniaFact]
-    public void PasswordTab_MasksRevealsRemasks_FiltersAndPaginatesActualControls()
+    public void EmployeePasswordsAndAttendanceHistoryUseActualControls()
     {
         var dir = Path.Combine(Path.GetTempPath(), "fing-password-ui-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
@@ -54,9 +77,9 @@ public class PasswordUiTests
             }
             string[] Values() => window.GetVisualDescendants().OfType<SelectableTextBlock>().Select(t => t.Text ?? "").ToArray();
             string[] Labels() => window.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text ?? "").ToArray();
-            Click("PASSWORD USER");
-            Assert.Contains("User Kandidat", Labels()); Assert.Contains("Gagal dibaca", Labels());
-            Assert.Contains("Format belum dikenali", Labels()); Assert.Contains("Data password kosong", Labels());
+            Click("PEGAWAI");
+            Assert.Contains("User Kandidat", Labels()); Assert.Contains("Gagal dibaca", Values());
+            Assert.Contains("Format belum dikenali", Values()); Assert.Contains("Data password kosong", Values());
             Assert.DoesNotContain("001234", Values()); Assert.Contains("••••••••", Values());
             var screenshots = Environment.GetEnvironmentVariable("FINGERING_TEST_SCREENSHOTS");
             if (screenshots != null)
@@ -66,18 +89,18 @@ public class PasswordUiTests
                 frame?.Save(Path.Combine(screenshots, "password-user-table.png"));
             }
             Click("LIHAT"); Assert.Contains("001234", Values());
-            Click("MESIN"); Click("PASSWORD USER");
+            Click("MESIN"); Click("PEGAWAI");
             Assert.DoesNotContain("001234", Values());
-            Click("BERIKUTNYA →");
-            Assert.Contains("User 55", Labels()); Assert.DoesNotContain("User Kandidat", Labels());
-            var search = window.GetVisualDescendants().OfType<TextBox>().Single(t => t.Watermark?.ToString() == "Cari PIN atau nama");
-            search.Text = "User Gagal"; Click("CARI");
+            Assert.Contains("User 55", Labels()); Assert.Contains("tidak ada", Values());
+            var search = window.GetVisualDescendants().OfType<TextBox>().Single(t => t.Watermark?.ToString() == "Cari PIN / nama / NIP");
+            search.Text = "User Gagal"; Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
             Assert.Contains("User Gagal", Labels()); Assert.DoesNotContain("User 55", Labels());
-            Assert.Contains("Gagal dibaca", Labels());
+            Assert.Contains("Gagal dibaca", Values());
+            CheckVerificationHistory(window, device, Click);
         }
         finally
         {
-            window.Close(); App.Store.Dispose(); App.Hub.Dumps.Dispose();
+            window.Close(); Dispatcher.UIThread.RunJobs(); App.Store.Dispose(); App.Hub.Dumps.Dispose();
             Directory.Delete(dir, true);
         }
     }

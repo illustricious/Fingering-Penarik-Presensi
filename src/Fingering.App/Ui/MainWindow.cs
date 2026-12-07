@@ -33,10 +33,11 @@ public sealed partial class MainWindow : Window
     string page = "dasbor";
     int punchOffset;
     readonly PunchFilter filter = new();
+    bool showPasswordUsage;
     Action<bool> setConsoleExpanded = _ => { };
 
     static readonly (string key, string label)[] Pages =
-    [("dasbor", "DASBOR"), ("mesin", "MESIN"), ("presensi", "PRESENSI"), ("pegawai", "PEGAWAI"), ("password", "PASSWORD USER"), ("riwayat", "RIWAYAT"), ("setelan", "SETELAN")];
+    [("dasbor", "DASBOR"), ("mesin", "MESIN"), ("presensi", "PRESENSI"), ("pegawai", "PEGAWAI"), ("riwayat", "RIWAYAT"), ("setelan", "SETELAN")];
 
     public MainWindow(string user)
     {
@@ -125,7 +126,7 @@ public sealed partial class MainWindow : Window
         barTimer.Tick += (_, _) => UpdateBar();
         barTimer.Start();
         Action<Job> jobStarted = j => Dispatcher.UIThread.Post(() => { if (IsVisible) Watch(j); });
-        Action dataChanged = () => Dispatcher.UIThread.Post(() => { if (IsVisible && (page is "dasbor" or "mesin" or "riwayat" or "pegawai" or "password")) Go(page, keepScroll: true); });
+        Action dataChanged = () => Dispatcher.UIThread.Post(() => { if (IsVisible && (page is "dasbor" or "mesin" or "riwayat" or "pegawai")) Go(page, keepScroll: true); });
         App.Hub.JobStarted += jobStarted;
         App.Hub.DataChanged += dataChanged;
         Closed += (_, _) =>
@@ -205,7 +206,6 @@ public sealed partial class MainWindow : Window
     void Go(string key, bool keepScroll = false)
     {
         var keep = keepScroll && page == key ? scroller.Offset : default;
-        if (key == "password" && page != key) setConsoleExpanded(false);
         page = key;
         foreach (var c in nav.Children.OfType<Button>())
         {
@@ -216,7 +216,6 @@ public sealed partial class MainWindow : Window
             "mesin" => DevicesPage(),
             "presensi" => PunchesPage(),
             "pegawai" => EmployeesPage(),
-            "password" => PasswordsPage(),
             "riwayat" => RunsPage(),
             "setelan" => SettingsPage(),
             _ => DashboardPage(),
@@ -295,7 +294,12 @@ public sealed partial class MainWindow : Window
         var adv = new WrapPanel { IsVisible = false };
         adv.Children.Add(Neo.Btn("INFO & JAM MESIN", () => Run(() => App.Hub.InfoJob(d.Id)), "white"));
         adv.Children.Add(Neo.Btn("LIHAT USER DI MESIN", () => Run(() => App.Hub.Users(d.Id, "lihat")), "white"));
-        adv.Children.Add(Neo.Btn("PASSWORD USER →", () => { passwordDeviceId = d.Id; passwordOffset = 0; Go("password"); }, "blue"));
+        adv.Children.Add(Neo.Btn("PASSWORD PEGAWAI →", () =>
+        {
+            passwordDeviceId = d.Id;
+            setConsoleExpanded(false);
+            Go("pegawai");
+        }, "blue"));
         adv.Children.Add(Neo.Btn("TARIK PEGAWAI (BARU)", () => Run(() => App.Hub.Users(d.Id, "baru")), "white"));
         adv.Children.Add(Neo.Btn("TARIK PEGAWAI + PERBARUI NAMA", async () =>
         {
@@ -370,15 +374,26 @@ public sealed partial class MainWindow : Window
         var to = Neo.DatePicker(filter.To == "" ? null : DateTime.Parse(filter.To, CultureInfo.InvariantCulture));
         var pin = Neo.Field(filter.Pin, "PIN atau nama", 200);
         var dev = Neo.Combo(new[] { "Semua mesin" }.Concat(devs.Select(d => d.Name)), devs.FindIndex(d => d.Id == filter.DeviceId) + 1, 180);
+        VerificationMethod?[] methods = [null, VerificationMethod.Fingerprint, VerificationMethod.Password, VerificationMethod.Rfid,
+            VerificationMethod.FingerprintPassword, VerificationMethod.FingerprintRfid, VerificationMethod.Face,
+            VerificationMethod.Vein, VerificationMethod.Unknown];
+        var verify = Neo.Combo(methods.Select(m => m?.Label() ?? "Semua metode"), Array.IndexOf(methods, filter.Verification), 205);
 
-        void Apply(bool reset = true)
+        bool Apply()
         {
+            if (from.SelectedDate is { } start && to.SelectedDate is { } end && end.Date < start.Date)
+            {
+                Toast("Tanggal Sampai lebih awal dari Dari");
+                return false;
+            }
             filter.From = from.SelectedDate?.ToString("yyyy-MM-dd") ?? "";
             filter.To = to.SelectedDate?.ToString("yyyy-MM-dd") ?? "";
             filter.Pin = pin.Text?.Trim() ?? "";
             filter.DeviceId = dev.SelectedIndex > 0 ? devs[dev.SelectedIndex - 1].Id : 0;
-            if (reset) punchOffset = 0;
+            filter.Verification = methods[Math.Max(0, verify.SelectedIndex)];
+            punchOffset = 0;
             Go("presensi");
+            return true;
         }
 
         var bar = new WrapPanel();
@@ -386,24 +401,43 @@ public sealed partial class MainWindow : Window
         bar.Children.Add(Neo.Labeled("Sampai", to));
         bar.Children.Add(Neo.Labeled("PIN / nama", pin));
         bar.Children.Add(Neo.Labeled("Mesin", dev));
+        if (!showPasswordUsage) bar.Children.Add(Neo.Labeled("Metode Verifikasi", verify));
         var find = Neo.Btn("CARI", () => Apply(), "yellow"); find.VerticalAlignment = VerticalAlignment.Bottom; find.Margin = new Thickness(0, 0, 8, 10);
-        var csv = Neo.Btn("EKSPOR CSV", () => _ = ExportCsv(), "green"); csv.VerticalAlignment = VerticalAlignment.Bottom; csv.Margin = new Thickness(0, 0, 8, 10);
+        var csv = Neo.Btn("EKSPOR CSV", () => { if (Apply()) _ = ExportCsv(); }, "green"); csv.VerticalAlignment = VerticalAlignment.Bottom; csv.Margin = new Thickness(0, 0, 8, 10);
         var noDenda = Neo.Check("Tanpa denda (kolom tetap ada)", false); noDenda.VerticalAlignment = VerticalAlignment.Bottom; noDenda.Margin = new Thickness(0, 0, 12, 18);
-        var xl = Neo.Btn("EKSPOR REKAP (XLSX)", () => { Apply(false); _ = ExportXlsx(noDenda.IsChecked != true); }, "blue"); xl.VerticalAlignment = VerticalAlignment.Bottom; xl.Margin = new Thickness(0, 0, 8, 10);
-        bar.Children.Add(find); bar.Children.Add(csv); bar.Children.Add(noDenda); bar.Children.Add(xl);
+        var xl = Neo.Btn("EKSPOR REKAP (XLSX)", () => { if (Apply()) _ = ExportXlsx(noDenda.IsChecked != true); }, "blue"); xl.VerticalAlignment = VerticalAlignment.Bottom; xl.Margin = new Thickness(0, 0, 8, 10);
+        var usage = Neo.Btn(showPasswordUsage ? "RIWAYAT PRESENSI" : "REKAP PASSWORD", () =>
+        {
+            showPasswordUsage = !showPasswordUsage;
+            if (!Apply()) showPasswordUsage = !showPasswordUsage;
+        }, "white");
+        usage.VerticalAlignment = VerticalAlignment.Bottom; usage.Margin = new Thickness(0, 0, 8, 10);
+        bar.Children.Add(find); bar.Children.Add(usage); bar.Children.Add(csv); bar.Children.Add(noDenda); bar.Children.Add(xl);
         root.Children.Add(bar);
-
-        filter.Offset = punchOffset; filter.Limit = 200;
-        var (rows, total) = App.Store.Punches(filter);
-        var grid = new StackPanel();
-        grid.Children.Add(PunchRowUi("WAKTU", "PIN", "NAMA", "MESIN", "VERIF", "IO", true));
-        foreach (var r in rows) grid.Children.Add(PunchRowUi(r.At, r.Pin, r.Name == "" ? "—" : r.Name, r.Device, r.Verify.ToString(), r.InOut.ToString(), false));
-        if (rows.Count == 0) grid.Children.Add(new Border { Padding = new Thickness(14), Child = Neo.Text("Sepi bro, belum ada yang absen. Tarik presensi dulu!", 14) });
-        root.Children.Add(Neo.Card(grid, Neo.White, 6, 0, 10));
+        if (showPasswordUsage)
+        {
+            root.Children.Add(PasswordUsageTable());
+            return root;
+        }
 
         const int PageSize = 200;
+        filter.Offset = punchOffset; filter.Limit = PageSize;
+        var (rows, total) = App.Store.Punches(filter);
+        var grid = new StackPanel();
+        const string columns = "165,80,*,125,175,64,44";
+        grid.Children.Add(AuditTableRow(columns, ["WAKTU", "PIN", "NAMA", "MESIN", "Metode Verifikasi", "KODE", "IO"], header: true));
+        foreach (var r in rows)
+        {
+            var row = AuditTableRow(columns, [r.At, r.Pin, r.Name == "" ? "-" : r.Name, r.Device,
+                r.Verification.Label(), r.Verify?.ToString() ?? "-", r.InOut.ToString()], red: r.Verification.UsesPassword());
+            ToolTip.SetTip(row, r.VerificationDetail);
+            grid.Children.Add(row);
+        }
+        if (rows.Count == 0) grid.Children.Add(new Border { Padding = new Thickness(14), Child = Neo.Text("Tidak ada log sesuai filter.", 14) });
+        root.Children.Add(Neo.Card(grid, Neo.White, 6, 0, 10));
+
         int pages = Math.Max(1, (total + PageSize - 1) / PageSize), cur = Math.Min(punchOffset / PageSize + 1, pages);
-        void GoPage(int p) { punchOffset = (Math.Clamp(p, 1, pages) - 1) * PageSize; Apply(false); }
+        void GoPage(int p) { punchOffset = (Math.Clamp(p, 1, pages) - 1) * PageSize; Go("presensi"); }
         var pager = new WrapPanel();
         void Add(Control c) { c.VerticalAlignment = VerticalAlignment.Center; pager.Children.Add(c); }
         Add(Neo.Btn("« AWAL", () => GoPage(1), "white", cur > 1));
@@ -425,18 +459,33 @@ public sealed partial class MainWindow : Window
         return root;
     }
 
-    static Control PunchRowUi(string at, string pin, string name, string dev, string verify, string io, bool header)
+    Control PasswordUsageTable()
     {
-        var g = new Grid { ColumnDefinitions = new ColumnDefinitions("170,90,*,140,60,50"), Margin = new Thickness(0) };
-        var cells = new[] { at, pin, name, dev, verify, io };
+        var list = new StackPanel();
+        list.Children.Add(Heading("Rekap penggunaan password",
+            "Persentase dihitung dari seluruh log per PIN dalam filter pegawai, mesin, dan tanggal. Password gabungan ikut dihitung. Log dengan metode tidak diketahui ikut dalam total."));
+        const string columns = "85,*,100,105,170,120";
+        list.Children.Add(AuditTableRow(columns, ["PIN", "NAMA", "TOTAL LOG", "PASSWORD", "TIDAK DIKETAHUI", "% PASSWORD"], header: true));
+        var rows = App.Store.PasswordUsageByEmployee(filter);
+        foreach (var r in rows)
+            list.Children.Add(AuditTableRow(columns, [r.Pin, r.Name == "" ? "-" : r.Name, r.Total.ToString("N0"),
+                r.Password.ToString("N0"), r.Unknown.ToString("N0"), $"{r.PasswordPercentage:N2}%"], red: r.Password > 0));
+        if (rows.Count == 0)
+            list.Children.Add(new Border { Padding = new Thickness(14), Child = Neo.Text("Tidak ada log sesuai filter.", 14) });
+        return Neo.Card(list, Neo.White, 6, 12, 10);
+    }
+
+    static Control AuditTableRow(string columns, string[] cells, bool header = false, bool red = false)
+    {
+        var g = new Grid { ColumnDefinitions = new ColumnDefinitions(columns) };
         for (int i = 0; i < cells.Length; i++)
         {
-            var t = Neo.Text(cells[i], header ? 11 : 13, header ? FontWeight.Black : FontWeight.SemiBold);
+            var t = Neo.Text(cells[i], header ? 11 : 13, header ? FontWeight.Black : FontWeight.SemiBold, red ? "#8D1930" : Neo.Ink);
             t.Margin = new Thickness(12, 7);
             t.TextTrimming = TextTrimming.CharacterEllipsis;
             Grid.SetColumn(t, i); g.Children.Add(t);
         }
-        return new Border { Child = g, Background = Neo.B(header ? Neo.Yellow : Neo.White), BorderBrush = Neo.B(Neo.Ink), BorderThickness = new Thickness(0, 0, 0, header ? 3 : 1.5) };
+        return new Border { Child = g, Background = Neo.B(header ? Neo.Yellow : red ? "#FFE4E8" : Neo.White), BorderBrush = Neo.B(Neo.Ink), BorderThickness = new Thickness(0, 0, 0, header ? 3 : 1.5) };
     }
 
     async Task ExportCsv()
@@ -447,10 +496,10 @@ public sealed partial class MainWindow : Window
             FileTypeChoices = [new FilePickerFileType("CSV") { Patterns = ["*.csv"] }],
         });
         if (f == null) return;
-        var q = new PunchFilter { From = filter.From, To = filter.To, Pin = filter.Pin, DeviceId = filter.DeviceId, Limit = 1_000_000 };
+        var q = new PunchFilter { From = filter.From, To = filter.To, Pin = filter.Pin, DeviceId = filter.DeviceId, Verification = filter.Verification, Limit = 1_000_000 };
         var (rows, _) = App.Store.Punches(q);
-        var sb = new StringBuilder("waktu,pin,nama,mesin,verifikasi,inout,workcode\n");
-        foreach (var r in rows) sb.Append($"{r.At},{Csv(r.Pin)},{Csv(r.Name)},{Csv(r.Device)},{r.Verify},{r.InOut},{r.WorkCode}\n");
+        var sb = new StringBuilder("waktu,pin,nama,mesin,verifikasi,inout,workcode,metode_verifikasi\n");
+        foreach (var r in rows) sb.Append($"{r.At},{Csv(r.Pin)},{Csv(r.Name)},{Csv(r.Device)},{r.Verify},{r.InOut},{r.WorkCode},{Csv(r.Verification.Label())}\n");
         await using var s = await f.OpenWriteAsync();
         s.SetLength(0);
         await s.WriteAsync(new UTF8Encoding(true).GetPreamble());
@@ -503,43 +552,6 @@ public sealed partial class MainWindow : Window
     {
         if (s.Length > 0 && "=+-@\t\r".Contains(s[0])) s = "'" + s;
         return s.IndexOfAny([',', '"', '\n']) >= 0 ? "\"" + s.Replace("\"", "\"\"") + "\"" : s;
-    }
-
-    // ---- pegawai ----
-    Control EmployeesPage()
-    {
-        var root = new StackPanel();
-        root.Children.Add(Heading("Pegawai", "Daftar PIN → nama. Isi lewat MESIN → \"Tarik pegawai\" atau tambah manual."));
-        var q = Neo.Field("", "Cari PIN / nama / NIP", 260);
-        var list = new StackPanel();
-        void Fill()
-        {
-            list.Children.Clear();
-            var emps = App.Store.Employees(q.Text?.Trim() ?? "");
-            var head = new Grid { ColumnDefinitions = new ColumnDefinitions("90,*,150,160,90,90") };
-            string[] hs = ["PIN", "NAMA", "KELOMPOK", "NIP", "STATUS", ""];
-            for (int i = 0; i < hs.Length; i++) { var t = Neo.Text(hs[i], 11, FontWeight.Black); t.Margin = new Thickness(12, 7); Grid.SetColumn(t, i); head.Children.Add(t); }
-            list.Children.Add(new Border { Child = head, Background = Neo.B(Neo.Yellow), BorderBrush = Neo.B(Neo.Ink), BorderThickness = new Thickness(0, 0, 0, 3) });
-            foreach (var e in emps)
-            {
-                var g = new Grid { ColumnDefinitions = new ColumnDefinitions("90,*,150,160,90,90") };
-                string[] cs = [e.Pin, e.Name, e.Group == "" ? "—" : e.Group, e.Nip == "" ? "—" : e.Nip, e.Status switch { 1 => "aktif", 0 => "nonaktif", _ => "berhenti" }];
-                for (int i = 0; i < cs.Length; i++) { var t = Neo.Text(cs[i], 13); t.Margin = new Thickness(12, 7); Grid.SetColumn(t, i); g.Children.Add(t); }
-                var ed = Neo.Btn("UBAH", () => EditEmployee(e), "white"); ed.Margin = new Thickness(6, 3); ed.Padding = new Thickness(8, 2);
-                Grid.SetColumn(ed, 5); g.Children.Add(ed);
-                list.Children.Add(new Border { Child = g, BorderBrush = Neo.B(Neo.Ink), BorderThickness = new Thickness(0, 0, 0, 1.5) });
-            }
-            if (emps.Count == 0) list.Children.Add(new Border { Padding = new Thickness(14), Child = Neo.Text("Pegawainya mana bro? Tarik dari mesin dulu.", 14) });
-        }
-        q.TextChanged += (_, _) => Fill();
-        var bar = new WrapPanel();
-        bar.Children.Add(Neo.Labeled("Cari", q));
-        var add = Neo.Btn("+ TAMBAH", () => EditEmployee(null), "green"); add.VerticalAlignment = VerticalAlignment.Bottom; add.Margin = new Thickness(0, 0, 8, 10);
-        bar.Children.Add(add);
-        root.Children.Add(bar);
-        Fill();
-        root.Children.Add(Neo.Card(list, Neo.White, 6, 0, 10));
-        return root;
     }
 
     // ---- riwayat ----

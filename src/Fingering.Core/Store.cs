@@ -24,7 +24,15 @@ public sealed class Device
     public int PunchCount { get; set; }
 }
 
-public sealed record PunchRow(long Id, string Device, string Pin, string Name, string At, int Verify, int InOut, int WorkCode);
+public sealed record PunchRow(long Id, string Device, string Pin, string Name, string At, long? Verify, int InOut, int WorkCode,
+    VerificationMethod Verification, string Source, string Protocol)
+{
+    public string VerificationDetail =>
+        $"Kode mentah: {Verify?.ToString() ?? "kosong"} · Sumber: {Source} · Protokol: {Protocol}\n" +
+        (Verification != VerificationMethod.Unknown ? Verification.Label() :
+            Verify is null or 0 ? "Log ini tidak menyimpan kode metode yang dapat dipetakan." :
+            "Belum ada pemetaan terverifikasi untuk kode pada sumber dan protokol ini.");
+}
 public sealed record Employee(long Id, string Pin, string Nip, string Name, int Status, string Shifts = "", string Group = "");
 public sealed record RunRow(long Id, string Device, string Started, string Finished, string Status, int Fetched, int Inserted, string Error);
 public sealed record Stats(int Devices, int Employees, int Punches, string First, string Last, int Today, int UnknownPins);
@@ -33,6 +41,7 @@ public sealed class PunchFilter
 {
     public string From = "", To = "", Pin = "";
     public long DeviceId;
+    public VerificationMethod? Verification;
     public int Limit = 200, Offset;
 }
 
@@ -232,7 +241,22 @@ public sealed partial class Store : IDisposable
         }
     }
 
-    static (string where, (string, object?)[] p) Where(PunchFilter f)
+    // Normalize verification values according to their source protocol. FK code 9 is face;
+    // cloud API code 4 is face and 6 is vein, so those code spaces must not be mixed.
+    const string VerificationSql = """
+        CASE
+          WHEN d.protocol = 'fk' AND p.source IN ('import', 'pull', 'realtime') THEN
+            CASE p.verify_mode WHEN 1 THEN 1 WHEN 2 THEN 2 WHEN 3 THEN 3
+                 WHEN 4 THEN 4 WHEN 6 THEN 4 WHEN 5 THEN 5 WHEN 7 THEN 5 WHEN 9 THEN 6 ELSE 0 END
+          WHEN d.protocol = 'cloud' AND p.source IN ('import', 'pull', 'realtime', 'webhook') THEN
+            CASE p.verify_mode WHEN 1 THEN 1 WHEN 2 THEN 2 WHEN 3 THEN 3
+                 WHEN 4 THEN 6 WHEN 6 THEN 7 ELSE 0 END
+          ELSE 0
+        END
+        """;
+    const string PunchFrom = "FROM punch p JOIN device d ON d.id=p.device_id LEFT JOIN employee e ON e.pin=p.pin";
+
+    static (string where, (string, object?)[] p) Where(PunchFilter f, bool includeVerification = true)
     {
         var w = new List<string> { "1=1" };
         var p = new List<(string, object?)>();
@@ -240,19 +264,41 @@ public sealed partial class Store : IDisposable
         if (f.To != "") { w.Add("p.punched_at <= @to"); p.Add(("@to", f.To + " 23:59:59")); }
         if (f.Pin != "") { w.Add("(p.pin = @pin OR e.name LIKE @like)"); p.Add(("@pin", f.Pin)); p.Add(("@like", "%" + f.Pin + "%")); }
         if (f.DeviceId > 0) { w.Add("p.device_id = @dev"); p.Add(("@dev", f.DeviceId)); }
+        if (includeVerification && f.Verification is { } method)
+        {
+            w.Add($"({VerificationSql}) = @method");
+            p.Add(("@method", (int)method));
+        }
         return (string.Join(" AND ", w), [.. p]);
     }
 
     public (List<PunchRow> rows, int total) Punches(PunchFilter f)
     {
         var (w, p) = Where(f);
-        int total = (int)Scalar<long>($"SELECT count(*) FROM punch p LEFT JOIN employee e ON e.pin=p.pin WHERE {w}", p);
-        var limit = f.Limit <= 0 || f.Limit > 1_000_000 ? 200 : f.Limit;
-        var rows = Query($@"SELECT p.id,d.name,p.pin,COALESCE(e.name,''),p.punched_at,p.verify_mode,p.inout_mode,p.work_code
-            FROM punch p JOIN device d ON d.id=p.device_id LEFT JOIN employee e ON e.pin=p.pin
-            WHERE {w} ORDER BY p.punched_at DESC, p.id DESC LIMIT {limit} OFFSET {Math.Max(f.Offset, 0)}",
-            r => new PunchRow(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetInt32(5), r.GetInt32(6), r.GetInt32(7)), p);
-        return (rows, total);
+        lock (gate)
+        {
+            int total = (int)Scalar<long>($"SELECT count(*) {PunchFrom} WHERE {w}", p);
+            var limit = f.Limit <= 0 || f.Limit > 1_000_000 ? 200 : f.Limit;
+            var rows = Query($@"SELECT p.id,d.name,p.pin,COALESCE(e.name,''),p.punched_at,p.verify_mode,p.inout_mode,p.work_code,{VerificationSql},p.source,d.protocol
+                {PunchFrom} WHERE {w} ORDER BY p.punched_at DESC, p.id DESC LIMIT {limit} OFFSET {Math.Max(f.Offset, 0)}",
+                r => new PunchRow(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4),
+                    r.GetValue(5) is long code ? code : null, r.GetInt32(6), r.GetInt32(7), (VerificationMethod)r.GetInt32(8),
+                    r.GetString(9), r.GetString(10)), p);
+            return (rows, total);
+        }
+    }
+
+    public List<PasswordUsage> PasswordUsageByEmployee(PunchFilter f)
+    {
+        var (w, p) = Where(f, includeVerification: false);
+        return Query($"""
+            SELECT pin,name,count(*),
+                   sum(method IN ({(int)VerificationMethod.Password}, {(int)VerificationMethod.FingerprintPassword})),
+                   sum(method = {(int)VerificationMethod.Unknown})
+            FROM (SELECT p.pin,COALESCE(e.name,'') AS name,({VerificationSql}) AS method {PunchFrom} WHERE {w})
+            GROUP BY pin,name
+            ORDER BY 4 DESC, name COLLATE NOCASE, pin
+            """, r => new PasswordUsage(r.GetString(0), r.GetString(1), r.GetInt64(2), r.GetInt64(3), r.GetInt64(4)), p);
     }
 
     /// <summary>Waktu log terakhir milik satu mesin di database ini (null bila belum ada).</summary>

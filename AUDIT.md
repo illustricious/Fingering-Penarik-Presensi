@@ -1,10 +1,34 @@
 # Audit source Fingering — 19 November 2026
 
+## Metode verifikasi scanlog - 7 Desember 2026
+
+| Kode FK | Metode di riwayat | Bukti dan perlakuan |
+|---|---|---|
+| 1 | Fingerprint | Manual FKAttend dan 73.495 log historis Personnel. |
+| 2 | Password | Manual FKAttend, 14.471 log historis Personnel dan trace Revo W-230N. Ditandai merah dan dihitung dalam rekap password. |
+| 3 | RFID | Mode kartu pada manual FKAttend. Berlaku untuk mesin FK yang mendukung kartu. |
+| 4, 6 | Fingerprint + password | Dua urutan verifikasi gabungan menurut manual FKAttend. Keduanya ditandai merah dan dihitung dalam rekap password. |
+| 5, 7 | Fingerprint + RFID | Dua urutan verifikasi gabungan dengan kartu menurut manual FKAttend. |
+| 9 | Wajah (FK) | Konversi kode `0x32000000` menjadi 9 ditemukan pada decoder log FKAttend lama; belum dicocokkan dengan scan wajah dari mesin fisik. |
+| 0, kosong, kode atau sumber yang belum dipetakan | Tidak diketahui | Tetap masuk total log pada rekap. |
+
+Jenis verifikasi diambil dari setiap transaksi scanlog. Kolom **Password** di menu **Pegawai** membaca data pendaftaran password per mesin dan PIN. Pegawai yang mempunyai password tetap bisa menghasilkan transaksi fingerprint.
+
+- **Personnel.** Menu Unduh Scanlog memiliki kolom `Verify` ([panduan operasional, hlm. 25](https://bkpsdm.denpasarkota.go.id/public/uploads/download/download_193107110755_PetunjukTeknisdanPanduanOperasionalAbsensiElektronik.pdf#page=28)). Rekap audit migrasi setempat di `handover-artifacts/audit/mig_check.log` membandingkan `att_log.verifymode` dengan `punch.verify_mode` pada 87.966 baris dan mencatat 73.495 kode 1 serta 14.471 kode 2. Pencocokan hash dan atribut pada audit tersebut menunjukkan nilai mentah ikut bermigrasi. File SQL asal yang dirujuk skrip berada di drive B: yang tidak terpasang saat audit ini.
+- **Unduh FK/TCP.** `Hub.Pull` membuka sesi, membaca info dialek dan jumlah log, lalu memakai `ReadAll` atau pembacaan rentang (dengan fallback saring lokal). Entri C48/CIF13_1 W-230N memakai byte 43 (`0x2B`, indeks nol) untuk kode metode yang disimpan rewrite. Layout B20 memakai VerifyMode 32-bit berkode dari DLL lama; rewrite kini menormalkan kode fingerprint/password/kartu/kombinasi dan kode 9. Fixture `RealTraceRecordC48` berisi rekaman hasil tangkapan W-230N yang memuat kode 2. `inout_mode` menyimpan status masuk/keluar dan `work_code` disimpan terpisah.
+- **Pemetaan.** [Manual FKAttend, GetGeneralLogData, hlm. 21](https://nkinternet.com/wp-content/uploads/2024/06/fkattend_manual.pdf#page=25) mencatat 1 fingerprint, 2 password, 3 kartu, 4/6 kombinasi fingerprint dan password, serta 5/7 kombinasi fingerprint dan kartu. Kode 3–7 bersumber dari SDK. Data historis yang tersedia hanya memuat 1 dan 2. [Spesifikasi W-230N](https://fingerspot.com/product/category/mesin-absensi-sidik-jari-fingerprint/compare) menyebut fingerprint dan PIN serta tidak mencantumkan pembaca RFID. [API cloud Fingerspot](https://developer.fingerspot.io/docs/en/getting-started/#attlog-real-time-attendance-event) memakai ruang kode berbeda untuk 4 dan 6.
+- **Riwayat dan rekap.** Pemetaan dihitung saat membaca log FK atau impor Personnel. Kode mentah tetap terlihat dan ikut CSV. Kode kosong, nol, tak dikenal, serta sumber yang belum dipetakan tampil sebagai **Tidak diketahui**. Persentase per PIN membagi jumlah transaksi yang melibatkan password dengan semua transaksi pada filter pegawai, mesin dan tanggal. Jumlah metode yang tidak diketahui juga ditampilkan.
+- **Cakupan verifikasi.** Bukti kode berasal dari log historis, trace perangkat yang sudah ada, parser SDK dan dokumentasi. API cloud memakai kode berbeda (4=wajah, 6=vein), yang hanya diterapkan untuk baris protokol cloud. Pemetaan model wajah FK berbasis konversi SDK lama dan belum diuji dengan scan wajah fisik. Dukungan tetap terbatas pada layout FK yang dikenal aplikasi.
+
+## Versi 1.2.0 - 7 Desember 2026
+
+Record password dari mesin asli (dialek 13_1) berisi 0 pada byte jenis (offset 32), bukan 10, sehingga sebelumnya ditolak. Setelah diterima, HS3760 di offset 52 cocok dan pemilik mengonfirmasi password terbaca. Kolom password digabung ke tabel Pegawai. Installer Windows kini memakai .NET 10 Runtime sistem. Catatan di bawah yang menyebut dekripsi belum terkonfirmasi berlaku untuk versi sebelumnya; format HS4720 lama tetap belum terkonfirmasi.
+
 ## Tambahan fitur password user — 21 November 2026
 
-Versi 1.1.0 menambah tab PASSWORD USER dan penarikan baca-saja untuk dialek `13_1`. Data enroll 10 disimpan dalam tabel `device_password` per mesin+PIN pada database SQLCipher dan ikut backup/restore penuh. Skema ditambahkan otomatis ketika membuka database lama.
+Versi 1.1.0 menambah tab PASSWORD USER dan penarikan baca-saja untuk dialek `13_1`. Data enroll 10 disimpan dalam tabel `device_password` per mesin+PIN pada database SQLCipher dan ikut backup/restore penuh. Skema ditambahkan otomatis ketika membuka database lama. Versi 1.1.1 menambah pembacaan HS4720 lama berdasarkan ekspor `FKHS4720_PassDecrypt` dan konversi HS4720→HS3760 di DLL; hasil empat-byte hanya diterima bila sisa field kosong. Format ini belum terkonfirmasi dari sample perangkat fisik.
 
-Hasil ASCII numerik hanya diberi label kandidat yang belum diverifikasi. Header PIN/jenis, panjang 84 byte, panjang field dan padding diperiksa sebelum interpretasi; format biner tidak ditebak. UI menyamarkan kandidat sampai diminta, menyediakan detail mentah yang dibuka secara sengaja, dan menandai data lama bila pembacaan ulang gagal. Payload user/enroll tidak ditulis ke log pekerjaan ini. Tidak ada ekspor password ke CSV/XLSX.
+Record CIF13_1 didekripsi dengan algoritma HS3760 yang ditemukan pada `FKPwdEncDec.dll` aplikasi lama. Header PIN/jenis dan panjang 84 byte diperiksa; hasil diterima hanya bila berupa 1–8 digit. Snapshot ASCII dari rewrite sebelumnya tetap dibaca sebagai kandidat lama. UI menyamarkan password sampai diminta, menyediakan detail mentah yang dibuka secara sengaja, dan menandai data lama bila pembacaan ulang gagal. Payload user/enroll tidak ditulis ke log pekerjaan ini. Tidak ada ekspor password ke CSV/XLSX.
 
 Tes baru memakai simulator untuk memverifikasi tidak ada perintah tulis/hapus/atur jam, communication key dipakai, rahasia tidak masuk log, pembacaan campuran/ulang, penghapusan password/user pada snapshot, isolasi per mesin, migrasi DB lama, pencarian/paginasi, dan backup/restore terenkripsi. Format ASCII pada simulator adalah fixture pengujian, bukan bukti encoding password pada perangkat asli.
 

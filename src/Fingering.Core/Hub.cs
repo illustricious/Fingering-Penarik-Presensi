@@ -313,7 +313,7 @@ public sealed class Hub
             j.SetProgress(reads.Count, users.Count);
         }
         Store.SavePasswordSnapshot(d.Id, reads);
-        return $"{users.Count} user: {fetched} data password ditarik, {absent} tanpa password, {failed} gagal. Lihat tabel PASSWORD USER";
+        return $"{users.Count} user: {fetched} data password ditarik, {absent} tanpa password, {failed} gagal. Lihat kolom PASSWORD di menu PEGAWAI";
     });
 
     /// <summary>Mengunduh data sidik jari mentah. pins kosong = semua user yang punya sidik jari.</summary>
@@ -430,6 +430,14 @@ public sealed class Hub
     {
         RequireUsersAllowed(info);
         var u = (await c.ReadUsers()).FirstOrDefault(x => x.Id == pin) ?? throw new FkException($"PIN {pin} tidak ada di mesin");
+        var n = await DeleteOneUser(d, c, u, j);
+        return $"user {pin} dihapus dari mesin ({n} data enroll dicadangkan di database)";
+    });
+
+    /// <summary>Cadangkan SEMUA data enroll user ke database, verifikasi, hapus dari mesin, verifikasi hilang. Mengembalikan jumlah data enroll yang dicadangkan.</summary>
+    async Task<int> DeleteOneUser(Device d, FkClient c, UserEntry u, Job j)
+    {
+        var pin = u.Id;
         var backups = new List<int>();
         for (int b = 0; b < u.Fingers; b++) backups.Add(b);
         if ((u.Mask & 1) != 0) backups.Add(10);
@@ -446,7 +454,51 @@ public sealed class Hub
         foreach (var b in Features.AllBackups) await c.DeleteEnrollData(pin, b);
         var gone = !(await c.ReadUsers()).Any(x => x.Id == pin);
         if (!gone) throw new FkException($"PIN {pin} masih ada di mesin setelah perintah hapus; periksa layar mesin");
-        return $"user {pin} dihapus dari mesin ({backups.Count} data enroll dicadangkan di database)";
+        return backups.Count;
+    }
+
+    /// <summary>Daftar user di mesin yang tidak scan (di mesin mana pun) selama >= days hari. Hanya membaca; hasil ke log job.</summary>
+    public Job InactiveReport(long deviceId, int days, bool includeNever = false) => Session(deviceId, "user-nonaktif", async (d, c, info, j) =>
+    {
+        var list = await FindInactive(c, days, includeNever, j);
+        return $"{list.Count} user tidak aktif >= {days} hari (belum ada yang dihapus)";
+    });
+
+    async Task<List<InactiveUser>> FindInactive(FkClient c, int days, bool includeNever, Job j)
+    {
+        var users = await c.ReadUsers();
+        var names = Store.Employees("").ToDictionary(e => e.Pin, e => e.Name);
+        var punches = Store.PunchTimes(new DateTime(2000, 1, 1), DateTime.Now.AddDays(1));
+        var list = Inactive.Find(punches, users.Select(u => (u.Id, names.GetValueOrDefault(u.Id, ""))), DateTime.Now, days, Store.LastPunchDate(), includeNever);
+        j.Line($"== {users.Count} user di mesin, {list.Count} tidak aktif >= {days} hari");
+        foreach (var u in list) j.Line($"   PIN {u.Pin,-8} {u.Name,-24} scan terakhir: {(u.LastScan?.ToString("yyyy-MM-dd") ?? "belum pernah")} ({(u.LastScan is null ? "-" : u.DaysSince + " hr")})");
+        return list;
+    }
+
+    /// <summary>
+    /// Hapus massal user tidak aktif. Pengaman: izin Setelan + dialek 13_1; daftar dihitung ulang dari mesin; jumlahnya harus sama dengan
+    /// expectedCount (hasil laporan yang sudah dilihat pengguna), bila beda TIDAK ada yang dihapus; tiap user dicadangkan lebih dulu;
+    /// berhenti bila 3 kegagalan beruntun.
+    /// </summary>
+    public Job DeleteInactive(long deviceId, int days, int expectedCount, bool includeNever = false) => Session(deviceId, "hapus-nonaktif", async (d, c, info, j) =>
+    {
+        RequireUsersAllowed(info);
+        var list = await FindInactive(c, days, includeNever, j);
+        if (list.Count != expectedCount) throw new FkException($"daftar sekarang {list.Count} user, bukan {expectedCount} seperti yang dikonfirmasi; TIDAK ada yang dihapus. Jalankan laporan lagi");
+        if (list.Count == 0) return "tidak ada user tidak aktif";
+        var users = (await c.ReadUsers()).ToDictionary(u => u.Id);
+        int ok = 0, fail = 0, streak = 0, pdone = 0;
+        foreach (var iu in list)
+        {
+            j.SetProgress(pdone++, list.Count);
+            try { await DeleteOneUser(d, c, users[iu.Pin], j); ok++; streak = 0; j.Line($"   - dihapus PIN {iu.Pin} {iu.Name}"); }
+            catch (Exception e) when (e is FkException or TimeoutException)
+            {
+                fail++; streak++; j.Line($"   ! PIN {iu.Pin} gagal: {e.Message}");
+                if (streak >= 3) { j.Line("== 3 kegagalan beruntun, dihentikan"); break; }
+            }
+        }
+        return $"{ok} user dihapus, {fail} gagal (data enroll dicadangkan di database)";
     });
 
     /// <summary>

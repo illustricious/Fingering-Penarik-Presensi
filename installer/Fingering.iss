@@ -1,16 +1,16 @@
 ; Installer Fingering (Inno Setup 6). Developer: illustricious.
-; Build:  powershell -File ..\publish.ps1 -Installer      (membuat exe slim + memanggil ISCC)
+; Build:  powershell -File ..\publish.ps1 -SkipTests -Installer (framework-dependent + memanggil ISCC)
 ; Hasil:  ..\..\Fingering-Setup-<versi>.exe (di folder induk "SOURCE CODE !!")
-; - Dipasang di Program Files (perlu admin), folder program HANYA berisi Fingering.exe (satu berkas, tanpa runtime di dalamnya).
-; - Uninstaller disimpan di ProgramData supaya folder program tetap satu berkas.
-; - .NET 10 Runtime dipasang otomatis (dari installer resmi Microsoft yang dibawa Setup) bila belum ada di PC.
+; - Satu installer EXE memasang aplikasi ke Program Files (butuh admin).
+; - Memakai .NET 10 Runtime (x64) dari sistem; setup berhenti bila belum terpasang.
+; - Uninstaller disimpan di ProgramData, terpisah dari folder data pengguna.
 ; - Data TIDAK di folder program: database terenkripsi ada di %APPDATA%\illustricious\Fingering dan tidak ikut terhapus saat update.
 
 #ifndef MyAppVersion
   #define MyAppVersion "1.0.0"
 #endif
-#ifndef PayloadExe
-  #define PayloadExe "..\artifacts\publish-slim-win-x64\Fingering.exe"
+#ifndef PayloadDir
+  #define PayloadDir "..\artifacts\publish-installer-win-x64"
 #endif
 #define MyAppName "Fingering"
 #define MyAppPublisher "illustricious"
@@ -51,37 +51,40 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
+[InstallDelete]
+; Sisa runtime dari instalasi self-contained lama akan mengganggu runtime sistem.
+Type: files; Name: "{app}\hostfxr.dll"
+Type: files; Name: "{app}\hostpolicy.dll"
+Type: files; Name: "{app}\coreclr.dll"
+Type: files; Name: "{app}\clr*.dll"
+Type: files; Name: "{app}\mscor*.dll"
+Type: files; Name: "{app}\System.*.dll"
+Type: files; Name: "{app}\Microsoft.Win32.*.dll"
+Type: files; Name: "{app}\netstandard.dll"
+
 [Files]
-Source: "{#PayloadExe}"; DestDir: "{app}"; DestName: "{#MyAppExe}"; Flags: ignoreversion
-Source: "prereq\dotnet-runtime-win-x64.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall; Check: NeedsDotNetRuntime
+Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"; Tasks: desktopicon
 
 [Run]
-Filename: "{tmp}\dotnet-runtime-win-x64.exe"; Parameters: "/install /quiet /norestart"; StatusMsg: "Installing .NET 10 Runtime (one time)..."; Flags: waituntilterminated; Check: NeedsDotNetRuntime
 Filename: "{app}\{#MyAppExe}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent
 
 [Code]
 const
   DataSubDir = '\illustricious\Fingering';
-  FxKey = 'SOFTWARE\dotnet\Setup\InstalledVersions\x64\sharedfx\Microsoft.NETCore.App';
 
-// Apakah .NET Runtime 10.x (x64) sudah terpasang? Dibaca dari registri yang ditulis installer runtime.
-function NeedsDotNetRuntime: Boolean;
+function InitializeSetup(): Boolean;
 var
-  Names: TArrayOfString;
-  I: Integer;
+  Rec: TFindRec;
 begin
-  Result := True;
-  if RegGetValueNames(HKLM64, FxKey, Names) then
-    for I := 0 to GetArrayLength(Names) - 1 do
-      if Copy(Names[I], 1, 3) = '10.' then
-      begin
-        Result := False;
-        Exit;
-      end;
+  Result := FindFirst(ExpandConstant('{commonpf64}\dotnet\shared\Microsoft.NETCore.App\10.*'), Rec);
+  if Result then
+    FindClose(Rec)
+  else
+    MsgBox('.NET 10 Runtime (x64) is required. Install it from https://dotnet.microsoft.com/download/dotnet/10.0 and run this setup again.', mbCriticalError, MB_OK);
 end;
 
 // Saat uninstall, tanya apakah data (database terenkripsi + vault + backup otomatis) ikut dihapus. Bawaan: TIDAK (data aman).

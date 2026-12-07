@@ -53,18 +53,18 @@ if ($Installer) {
       Where-Object { Test-Path $_ } | Select-Object -First 1
   }
   if (-not $iscc) { throw "ISCC.exe (Inno Setup 6) tidak ditemukan. Pasang dari https://jrsoftware.org/isdl.php" }
-  # exe untuk installer = SLIM: framework-dependent satu berkas (tanpa runtime di dalamnya; installer memasang .NET 10 Runtime bila belum ada)
-  $slim = Join-Path $here "artifacts\publish-slim-$Rid"
-  if (Test-Path $slim) {
-    $resolvedSlim = (Resolve-Path -LiteralPath $slim).Path
+  # Installer memakai .NET 10 Runtime dari sistem; aplikasi dipasang sebagai folder multi-file.
+  $installerStage = Join-Path $here "artifacts\publish-installer-$Rid"
+  if (Test-Path $installerStage) {
+    $resolvedInstallerStage = (Resolve-Path -LiteralPath $installerStage).Path
     $artifactsRoot = [IO.Path]::GetFullPath((Join-Path $here 'artifacts')) + [IO.Path]::DirectorySeparatorChar
-    if (-not $resolvedSlim.StartsWith($artifactsRoot, [StringComparison]::OrdinalIgnoreCase)) { throw 'Folder slim di luar artifacts' }
-    Remove-Item -LiteralPath $resolvedSlim -Recurse -Force
+    if (-not $resolvedInstallerStage.StartsWith($artifactsRoot, [StringComparison]::OrdinalIgnoreCase)) { throw 'Folder installer di luar artifacts' }
+    Remove-Item -LiteralPath $resolvedInstallerStage -Recurse -Force
   }
-  & $dotnet publish "src/Fingering.App" -c Release -r $Rid --self-contained false -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -o $slim
-  if ($LASTEXITCODE -ne 0) { throw "publish slim gagal" }
+  & $dotnet publish "src/Fingering.App" -c Release -r $Rid --self-contained false -p:PublishSingleFile=false -p:DebugType=none -o $installerStage
+  if ($LASTEXITCODE -ne 0) { throw "publish installer gagal" }
   $ver = ([xml](Get-Content (Join-Path $here "src\Fingering.App\Fingering.App.csproj"))).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
-  & $iscc "/DMyAppVersion=$ver" "/DPayloadExe=$(Join-Path $slim "Fingering.exe")" (Join-Path $here "installer\Fingering.iss")
+  & $iscc "/DMyAppVersion=$ver" "/DPayloadDir=$installerStage" (Join-Path $here "installer\Fingering.iss")
   if ($LASTEXITCODE -ne 0) { throw "ISCC gagal" }
   Write-Host "Installer -> $(Join-Path $out "Fingering-Setup-$ver.exe")"
 }

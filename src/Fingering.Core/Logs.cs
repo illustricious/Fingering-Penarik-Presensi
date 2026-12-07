@@ -49,6 +49,20 @@ public static partial class Layouts
     static uint U32(ReadOnlySpan<byte> b, int o) => BinaryPrimitives.ReadUInt32LittleEndian(b[o..]);
     static ushort U16(ReadOnlySpan<byte> b, int o) => BinaryPrimitives.ReadUInt16LittleEndian(b[o..]);
 
+    // CIF11/12/14 records use the packed VerifyMode values understood by FKAttend.dll.
+    static int NormalizeVerifyMode(uint value) => value switch
+    {
+        0x10000000 => 1, // fingerprint
+        0x20000000 => 2, // password
+        0x30000000 => 3, // card
+        0x12000000 => 4, // fingerprint + password
+        0x13000000 => 5, // fingerprint + card
+        0x21000000 => 6, // password + fingerprint
+        0x31000000 => 7, // card + fingerprint
+        0x32000000 => 9, // FKAttend's normalized code; interpreted as face on face-capable FK firmware
+        _ => unchecked((int)value),
+    };
+
     public static DateTime? MkTime(int y, int mo, int d, int h, int mi, int s)
     {
         if (y < 2000 || y > DateTime.Now.Year + 1 || mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || s > 59) return null;
@@ -95,7 +109,7 @@ public static partial class Layouts
         new("B20", 20, "CIF11_2/12_1/12_2/14_1", b =>
         {
             var t = PackedTime(U32(b, 8), b[7]); var pin = U32(b, 0);
-            return t is { } at && pin != 0 ? new Punch(pin.ToString(), at, (int)U32(b, 16), b[15], (int)(U32(b, 12) & 0xffffff)) : null;
+            return t is { } at && pin != 0 ? new Punch(pin.ToString(), at, NormalizeVerifyMode(U32(b, 16)), b[15], (int)(U32(b, 12) & 0xffffff)) : null;
         }),
         new("C32", 32, "CIF13 (ID teks 16 byte)", b =>
         {

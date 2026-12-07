@@ -1,28 +1,94 @@
+using System.Buffers.Binary;
+using System.Globalization;
 using System.Text;
 using Microsoft.Data.Sqlite;
 
 namespace Fingering.Core;
 
-public enum PasswordDataFormat { Unknown, Empty, NumericTextCandidate }
-public sealed record PasswordAnalysis(PasswordDataFormat Format, string? Candidate = null);
+public enum PasswordDataFormat { Unknown, Empty, NumericTextCandidate, Decrypted, DecryptedLegacy }
+public sealed record PasswordAnalysis(PasswordDataFormat Format, string? Candidate = null, string Diagnostic = "");
 
-/// <summary>Interpretasi konservatif rekaman CIF13_1. Kandidat ASCII bukan bukti password asli.</summary>
+/// <summary>Interpretasi record password CIF13_1 dan dekripsi HS3760 / HS4720 dari DLL Fingerspot lama.</summary>
 public static class MachinePassword
 {
+    const int PasswordRecordLength = 84;
+    const int PasswordDataOffset = 52;
+    const int EncryptedPasswordLength = 12;
+
     public static PasswordAnalysis Analyze(string pin, ReadOnlySpan<byte> raw)
     {
-        if (raw.Length != 84 || Layouts.IdText(raw[..32]) != pin || raw[32] != 10)
-            return new(PasswordDataFormat.Unknown);
-        var data = raw.Slice(52, 32);
+        if (raw.Length != PasswordRecordLength)
+            return new(PasswordDataFormat.Unknown, Diagnostic: $"Panjang record {raw.Length} byte; yang diharapkan {PasswordRecordLength} byte.");
+        if (Layouts.IdText(raw[..32]) != pin)
+            return new(PasswordDataFormat.Unknown, Diagnostic: "Header PIN tidak cocok dengan PIN user.");
+        // Mesin asli (dialek 13_1) mengirim 0 di byte jenis; 10 dipakai record yang kita tulis sendiri.
+        if (raw[32] is not (0 or 10))
+            return new(PasswordDataFormat.Unknown, Diagnostic: $"Jenis enroll pada header {raw[32]}; seharusnya 0 atau 10.\nRecord 84 byte; PIN cocok.");
+
+        var data = raw.Slice(PasswordDataOffset, 32);
+        var decrypted = DecryptHs3760(data[..EncryptedPasswordLength]);
+        var decoded = ReadNumericPassword(decrypted);
+        if (decoded is not null)
+            return new(PasswordDataFormat.Decrypted, decoded, "Record 84 byte; header PIN dan jenis cocok; HS3760 di offset 52 cocok.");
+
+        // Firmware lama menyimpan sandi HS4720 sebagai integer terenkripsi 4 byte di awal field.
+        // Terima format ini hanya jika sisa field kosong, supaya bytes acak tidak ditebak sebagai sandi.
+        bool legacyTailIsEmpty = true;
+        foreach (byte value in data[4..])
+            if (value != 0) { legacyTailIsEmpty = false; break; }
+        if (legacyTailIsEmpty)
+        {
+            var oldPassword = ReadHs4720Password(data[..4]);
+            if (oldPassword is not null)
+                return new(PasswordDataFormat.DecryptedLegacy, oldPassword, "Record 84 byte; header cocok; format integer HS4720 lama cocok.");
+        }
+
+        // Keep snapshots written by early rewrites readable; those stored plain ASCII instead of HS3760.
         int end = data.IndexOf((byte)0);
-        if (end < 0) return new(PasswordDataFormat.Unknown);
+        if (end < 0) return Unknown(data, "tidak ada terminator teks lama.");
         foreach (byte value in data[end..])
-            if (value != 0) return new(PasswordDataFormat.Unknown);
-        if (end == 0) return new(PasswordDataFormat.Empty);
-        if (end > 8) return new(PasswordDataFormat.Unknown);
+            if (value != 0) return Unknown(data, "sisa data teks lama tidak kosong.");
+        if (end == 0) return new(PasswordDataFormat.Empty, Diagnostic: "Record 84 byte; header cocok; field password kosong.");
+        if (end > 8) return Unknown(data, "teks lama lebih dari 8 digit.");
         foreach (byte value in data[..end])
-            if (value is < (byte)'0' or > (byte)'9') return new(PasswordDataFormat.Unknown);
-        return new(PasswordDataFormat.NumericTextCandidate, Encoding.ASCII.GetString(data[..end]));
+            if (value is < (byte)'0' or > (byte)'9') return Unknown(data, "teks lama berisi byte non-digit.");
+        return new(PasswordDataFormat.NumericTextCandidate, Encoding.ASCII.GetString(data[..end]), "Header cocok; isi berupa teks lama, bukan record HS3760/HS4720.");
+    }
+
+    static PasswordAnalysis Unknown(ReadOnlySpan<byte> data, string why)
+    {
+        bool emptyTail = data[4..].IndexOfAnyExcept((byte)0) < 0;
+        string hs4720 = emptyTail ? "tidak cocok" : "tidak dicoba karena sisa field berisi data";
+        return new(PasswordDataFormat.Unknown, Diagnostic: $"Record 84 byte; header PIN cocok; jenis cocok; HS3760@52 tidak cocok; HS4720@52 {hs4720}. {why}");
+    }
+
+    static byte[] DecryptHs3760(ReadOnlySpan<byte> encrypted)
+    {
+        uint state = 0x307f;
+        var plain = new byte[encrypted.Length];
+        for (int i = 0; i < encrypted.Length; i++)
+        {
+            byte cipher = encrypted[i];
+            plain[i] = (byte)(cipher ^ (byte)(state >> 8));
+            state = unchecked(((uint)cipher + state) * 0x70e8u + 0x8bacu);
+        }
+        return plain;
+    }
+
+    static string? ReadNumericPassword(ReadOnlySpan<byte> plain)
+    {
+        int end = plain.IndexOf((byte)0);
+        if (end is < 1 or > 8) return null;
+        for (int i = 0; i < end; i++)
+            if (plain[i] is < (byte)'0' or > (byte)'9') return null;
+        return Encoding.ASCII.GetString(plain[..end]);
+    }
+
+    static string? ReadHs4720Password(ReadOnlySpan<byte> encrypted)
+    {
+        var plain = DecryptHs3760(encrypted); // DLL lama memakai stream cipher yang sama untuk nilai 4-byte HS4720.
+        int value = BinaryPrimitives.ReadInt32LittleEndian(plain);
+        return value is >= 0 and <= 99_999_999 ? value.ToString(CultureInfo.InvariantCulture) : null;
     }
 }
 
@@ -34,6 +100,8 @@ public sealed record DevicePasswordRow(long DeviceId, string Device, string Pin,
     public string Status => Error != "" ? (Data == null ? "Gagal dibaca" : "Gagal tarik; data lama") :
         !HasPassword ? "Tidak ada password" : Analysis.Format switch
         {
+            PasswordDataFormat.Decrypted => "Password berhasil didekripsi",
+            PasswordDataFormat.DecryptedLegacy => "Password berhasil didekripsi (HS4720 lama)",
             PasswordDataFormat.NumericTextCandidate => "Kandidat teks; belum diverifikasi",
             PasswordDataFormat.Empty => "Data password kosong",
             _ => "Format belum dikenali",
@@ -57,6 +125,13 @@ public sealed partial class Store
                 ("@d", deviceId), ("@q", search), ("@lim", Math.Clamp(limit, 1, 200)), ("@off", Math.Max(0, offset)));
             return (rows, total);
         }
+    }
+
+    public Dictionary<string, DevicePasswordRow> DevicePasswordMap(long deviceId)
+    {
+        lock (gate)
+            return Query($"SELECT {PasswordColumns} FROM device_password p JOIN device d ON d.id=p.device_id WHERE p.device_id=@d",
+                ReadPassword, ("@d", deviceId)).ToDictionary(r => r.Pin, StringComparer.Ordinal);
     }
 
     /// <summary>Ganti snapshot mesin secara atomik. Gagal baca mempertahankan data sukses sebelumnya dengan penanda data lama.</summary>
