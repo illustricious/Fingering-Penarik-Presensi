@@ -108,7 +108,7 @@ public class PasswordTests : IDisposable
     [Fact]
     public async Task UnsupportedDialect_PreservesPreviousSnapshot_WithoutReadingEnroll()
     {
-        using var sim = new Simulator { Layout = "B12", Users = 1, Records = 0 }.Start();
+        using var sim = new Simulator { DialectName = "99", Users = 1, Records = 0 }.Start();
         using var store = new Store(Path.Combine(dir, "main.db"));
         using var dump = new DumpStore(Path.Combine(dir, "dump.db"));
         var id = store.SaveDevice(new Device { Host = "127.0.0.1", Port = sim.Port });

@@ -53,7 +53,7 @@ if ($Installer) {
       Where-Object { Test-Path $_ } | Select-Object -First 1
   }
   if (-not $iscc) { throw "ISCC.exe (Inno Setup 6) tidak ditemukan. Pasang dari https://jrsoftware.org/isdl.php" }
-  # Installer memakai .NET 10 Runtime dari sistem; aplikasi dipasang sebagai folder multi-file.
+  # Installer membawa runtime .NET sendiri; aplikasi dipasang sebagai folder multi-file.
   $installerStage = Join-Path $here "artifacts\publish-installer-$Rid"
   if (Test-Path $installerStage) {
     $resolvedInstallerStage = (Resolve-Path -LiteralPath $installerStage).Path
@@ -61,7 +61,7 @@ if ($Installer) {
     if (-not $resolvedInstallerStage.StartsWith($artifactsRoot, [StringComparison]::OrdinalIgnoreCase)) { throw 'Folder installer di luar artifacts' }
     Remove-Item -LiteralPath $resolvedInstallerStage -Recurse -Force
   }
-  & $dotnet publish "src/Fingering.App" -c Release -r $Rid --self-contained false -p:PublishSingleFile=false -p:DebugType=none -o $installerStage
+  & $dotnet publish "src/Fingering.App" -c Release -r $Rid --self-contained true -p:PublishSingleFile=false -p:DebugType=none -o $installerStage
   if ($LASTEXITCODE -ne 0) { throw "publish installer gagal" }
   $ver = ([xml](Get-Content (Join-Path $here "src\Fingering.App\Fingering.App.csproj"))).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
   & $iscc "/DMyAppVersion=$ver" "/DPayloadDir=$installerStage" (Join-Path $here "installer\Fingering.iss")

@@ -7,6 +7,9 @@ namespace Fingering.Core;
 
 public sealed record UserEntry(string Id, int Privilege, int Enabled, ushort Mask)
 {
+    /// <summary>Nomor slot jari yang terisi, bila mesin memberitahukannya (dialek 10_1).</summary>
+    public int[]? Slots { get; init; }
+    public IEnumerable<int> FingerSlots => Slots ?? Enumerable.Range(0, Fingers);
     /// <summary>Jumlah sidik jari terdaftar menurut mask (bit 3..6).</summary>
     public int Fingers => Mask >> 3 & 0xf;
 }
@@ -95,6 +98,8 @@ public static class Features
     /// <summary>Daftar seluruh user (tanpa nama).</summary>
     public static async Task<List<UserEntry>> ReadUsers(this FkClient c)
     {
+        if (IsFamily10(c.Dialect)) return await c.ReadUsers10();
+        if (IsFamily11(c.Dialect) || c.Dialect == "13") return await c.ReadUsersMask();
         int total = 0;
         foreach (uint idx in new uint[] { 2, 1 })
         {
@@ -116,10 +121,109 @@ public static class Features
         return outp;
     }
 
+    /// <summary>
+    /// CIF10_1: perintah 0x97 berisi satu rekaman 8 byte per data enroll (aktif, hak, nomor backup, 0, PIN u32),
+    /// jumlahnya = status 3 + 4 + 9 + 10 + 40. Hasil bongkar FKAttend.dll, cocok dengan trace Revo-185BNC.
+    /// </summary>
+    static async Task<List<UserEntry>> ReadUsers10(this FkClient c)
+    {
+        long total = 0;
+        foreach (uint idx in new uint[] { 3, 4, 9, 10, 40 })
+        {
+            var (code, val) = await c.SendCommand(Cmd.Status, idx);
+            if (code != 1) { if (idx == 3) throw new FkException($"status {idx} ditolak (kode {code:X2})"); continue; }
+            c.Trace($"== status[{idx}] = {val}");
+            total += val;
+            if (total > 100_000) throw new FkException("jumlah data enroll mesin di luar batas (maksimal 100.000)");
+        }
+        if (total == 0) return [];
+        var data = await c.ReadData(Cmd.UserList, (uint)total * 8, (int)total * 8);
+        var rows = new List<(uint id, int enabled, int priv, int backup)>();
+        for (int i = 0; i + 8 <= data.Length; i += 8)
+        {
+            var id = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(i + 4));
+            if (id != 0) rows.Add((id, data[i], data[i + 1], data[i + 2]));
+        }
+        return rows.GroupBy(r => r.id).OrderBy(g => g.Key).Select(g =>
+        {
+            var slots = g.Where(r => r.backup < 10).Select(r => r.backup).Distinct().Order().ToArray();
+            int mask = slots.Length << 3 | (g.Any(r => r.backup == 10) ? 1 : 0);
+            return new UserEntry(g.Key.ToString(), g.Max(r => r.priv), g.First().enabled, (ushort)mask) { Slots = slots };
+        }).ToList();
+    }
+
+    // Keluarga format menurut kelas CIFxx di FKAttend.dll. Selain 10_1 dan 13_1: hanya dari bongkar DLL, belum diuji di mesin.
+    public static bool IsFamily10(string dialect) => dialect is "10" or "10_1";
+    public static bool IsFamily11(string dialect) => dialect is "11" or "11_1" or "11_2" or "12" or "12_1" or "12_2" or "14" or "14_1";
+    public static bool CanReadPasswords(string dialect) => dialect is "13" or "13_1" || IsFamily10(dialect) || IsFamily11(dialect);
+
+    /// <summary>
+    /// Daftar satu baris per user dengan mask data enroll. 11/12/14: 8 byte (PIN u32, hak, aktif, mask).
+    /// 13: 20 byte (PIN teks 16 byte, hak, aktif, mask). Jumlah = status 2 + status 1.
+    /// </summary>
+    static async Task<List<UserEntry>> ReadUsersMask(this FkClient c)
+    {
+        bool text = c.Dialect == "13";
+        int size = text ? 20 : 8;
+        long total = 0;
+        foreach (uint idx in new uint[] { 2, 1 })
+        {
+            var (code, val) = await c.SendCommand(Cmd.Status, idx);
+            if (code != 1) throw new FkException($"status {idx} ditolak (kode {code:X2})");
+            c.Trace($"== status[{idx}] = {val}");
+            total += val;
+            if (total > 100_000) throw new FkException("jumlah user mesin di luar batas (maksimal 100.000)");
+        }
+        var users = new List<UserEntry>();
+        if (total == 0) return users;
+        var data = await c.ReadData(Cmd.UserList, (uint)total * (uint)size, (int)total * size);
+        for (int i = 0; i + size <= data.Length; i += size)
+        {
+            var row = data.AsSpan(i, size);
+            var id = text ? Layouts.IdText(row[..16])
+                : BinaryPrimitives.ReadUInt32LittleEndian(row) is var n && n != 0 ? n.ToString() : "";
+            if (id == "") continue;
+            users.Add(new UserEntry(id, row[size - 4], row[size - 3], BinaryPrimitives.ReadUInt16LittleEndian(row[(size - 2)..])));
+        }
+        return users;
+    }
+
+    static byte[] ShortIdBuf(string id)
+    {
+        var b = new byte[0x20];
+        Encoding.Latin1.GetBytes(id, 0, Math.Min(id.Length, 0x1f), b, 0);
+        return b;
+    }
+
+    static uint NumericId(string id) =>
+        uint.TryParse(id, out var n) && n != 0 ? n : throw new FkException($"PIN \"{id}\" bukan angka; dialek mesin ini hanya memakai PIN angka");
+
     /// <summary>Nama user (dan byte info mentah).</summary>
     public static async Task<(string name, byte[] raw)> UserInfo(this FkClient c, string id, DateTime now)
     {
         var tag = (ushort)(((now.Year - 2000) & 0x7f) << 9 | (now.Month & 0xf) << 5 | 0x14);
+        // (perintah, panjang balasan, posisi nama, panjang nama) per dialek.
+        (byte cmd, int length, int at, int len)? direct = c.Dialect switch
+        {
+            "10" or "10_1" => (Cmd.UserInfo, 0x204, 4, 32),
+            "11" => (Cmd.UserInfo, 0x40, 0x11, 14),
+            "11_1" or "11_2" => (Cmd.UserName, 0x0E, 0, 14),
+            "14" or "14_1" => (Cmd.UserName, 0x14, 0, 0x14),
+            "12" or "12_1" or "12_2" => (Cmd.UserInfo, 0xB0, 8, 128),
+            _ => null,
+        };
+        if (direct is { } q)
+        {
+            var number = NumericId(id);
+            c.LastVal = IsFamily10(c.Dialect) ? 0x14u : tag;
+            var info = await c.ReadData(q.cmd, number, q.length);
+            return (DecodeName(info.AsSpan(q.at, q.len)), info);
+        }
+        if (c.Dialect == "13")
+        {
+            var info = await c.WriteRead(Cmd.UserInfo, tag, ShortIdBuf(id), 0xBC);
+            return (DecodeName(info.AsSpan(20, 128)), info);
+        }
         var raw = await c.WriteRead(Cmd.UserInfo, tag, IdBuf(id), 0xCC);
         if (raw.Length < 0xCC) throw new FkException($"info user terlalu pendek ({raw.Length} byte)");
         return (DecodeName(raw.AsSpan(36, 128)), raw);
@@ -165,6 +269,26 @@ public static class Features
 
     public static Task<byte[]> EnrollData(this FkClient c, string id, int backup)
     {
+        if (IsFamily11(c.Dialect) || c.Dialect == "13")
+        {
+            // Header (24 byte; dialek 13: 36 byte) + isi: sandi/kartu 32 byte, jari 1600 byte.
+            int header = c.Dialect == "13" ? 0x24 : 0x18;
+            int size = header + (backup is 10 or 11 ? 0x20 : backup is >= 0 and < 10 ? 0x640
+                : throw new FkException($"nomor backup {backup} belum didukung untuk dialek {c.Dialect}"));
+            if (c.Dialect == "13") return c.WriteRead(Cmd.Enroll, (ushort)backup, ShortIdBuf(id), size);
+            var user = NumericId(id);
+            c.LastVal = (uint)backup;
+            return c.ReadData(Cmd.Enroll, user, size);
+        }
+        if (IsFamily10(c.Dialect))
+        {
+            // CIF10_1: header 0x40 byte + isi (sandi 16, kartu 24, jari 512). Nomor backup dibawa di u16@8.
+            int size = backup == 10 ? 0x50 : backup == 11 ? 0x58 : backup is >= 0 and < 10 ? 0x240
+                : throw new FkException($"nomor backup {backup} belum didukung untuk dialek 10_1");
+            var number = NumericId(id);
+            c.LastVal = (uint)backup;
+            return c.ReadData(Cmd.Enroll, number, size);
+        }
         int n = EnrollSize(backup);
         if (n == 0) throw new FkException($"nomor backup {backup} tidak dikenal");
         return c.WriteRead(Cmd.Enroll, (ushort)backup, IdBuf(id), n);

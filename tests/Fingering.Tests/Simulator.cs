@@ -18,6 +18,7 @@ public sealed class Simulator : IDisposable
     public bool RefuseEnrollRead;         // meniru mesin menolak membaca data enroll (cadangan harus gagal)
     public sealed class SimUser { public string Id = "", Name = ""; public int Priv; public ushort Mask; public byte[] PasswordBytes = []; public bool RefusePassword; public Dictionary<int, byte[]> FingerData = []; }
     public byte[] AdminLogData = [];
+    public string? DialectName;           // "10_1" = daftar user 8 byte per data enroll, PIN angka di param
     public int PasswordReadCalls;
     public readonly System.Collections.Concurrent.ConcurrentDictionary<byte, int> CommandCounts = new();
     public readonly List<SimUser> Roster = [];
@@ -29,6 +30,7 @@ public sealed class Simulator : IDisposable
     DateTime devTime = new(2026, 10, 31, 8, 30, 15);
     static readonly Dictionary<string, string> Dialect = new() { ["B12"] = "11", ["A12"] = "10", ["B20"] = "12_1", ["C32"] = "13", ["C48"] = "13_1" };
 
+    string Name => DialectName ?? Dialect[Layout];
     public int Port => ((IPEndPoint)ln!.LocalEndpoint).Port;
     public static string NameOf(int i) => $"Pegawai Contoh {i}";
 
@@ -136,7 +138,85 @@ public sealed class Simulator : IDisposable
                     body = buf.GetRange(2, ln).ToArray(); buf.RemoveRange(0, 2 + ln + 2);
                 }
                 byte code = 1; uint val = 0xBEEF0000 | seq; byte[]? data = null;
-                switch (cmd)
+                if (Features.IsFamily10(Name) && cmd is Cmd.Status or Cmd.UserList or Cmd.UserInfo or Cmd.Enroll)
+                {
+                    var entries = Roster.SelectMany(u => u.FingerData.Keys.Order().Concat((u.Mask & 1) != 0 ? [10] : []).Select(n => (u, n))).ToList();
+                    var who = Roster.FirstOrDefault(u => u.Id == param.ToString());
+                    int backup = BinaryPrimitives.ReadUInt16LittleEndian(h.AsSpan(8));
+                    if (cmd == Cmd.Status) val = param == 3 ? (uint)entries.Count : 0;
+                    else if (cmd == Cmd.UserList)
+                    {
+                        var ms = new MemoryStream();
+                        foreach (var (u, n) in entries)
+                        {
+                            ms.Write([1, (byte)u.Priv, (byte)n, 0]);
+                            ms.Write(BitConverter.GetBytes(uint.Parse(u.Id)));
+                        }
+                        data = Slice(ms.ToArray(), idx, ln);
+                    }
+                    else if (who == null) code = 0;
+                    else if (cmd == Cmd.UserInfo)
+                    {
+                        var d = new byte[0x204];
+                        BitConverter.GetBytes(param).CopyTo(d, 0);
+                        Encoding.ASCII.GetBytes(who.Name).CopyTo(d, 4);
+                        data = Slice(d, idx, ln);
+                    }
+                    else
+                    {
+                        // Nomor backup hanya ada di permintaan pertama; potongan berikutnya membawa nilai balasan.
+                        if (idx == 0) pendingTag = backup;
+                        var d = new byte[pendingTag == 10 ? 0x50 : 0x240];
+                        if (pendingTag == 10) who.PasswordBytes.CopyTo(d, 64);
+                        else who.FingerData[pendingTag].CopyTo(d, 64);
+                        data = Slice(d, idx, ln);
+                    }
+                }
+                else if ((Features.IsFamily11(Name) || Name == "13") && cmd is Cmd.UserList or Cmd.UserInfo or Cmd.UserName or Cmd.Enroll)
+                {
+                    bool text = Name == "13";
+                    if (text && param == 0 && cmd != Cmd.UserList)   // tahap tulis: PIN teks 32 byte
+                    {
+                        pending = Encoding.ASCII.GetString(body).TrimEnd('\0');
+                        pendingTag = BinaryPrimitives.ReadUInt16LittleEndian(h.AsSpan(8));
+                    }
+                    else if (cmd == Cmd.UserList)
+                    {
+                        var ms = new MemoryStream();
+                        foreach (var u in Roster.ToList())
+                        {
+                            var row = new byte[text ? 20 : 8];
+                            if (text) Encoding.ASCII.GetBytes(u.Id).CopyTo(row, 0); else BitConverter.GetBytes(uint.Parse(u.Id)).CopyTo(row, 0);
+                            row[^4] = (byte)u.Priv; row[^3] = 1; BitConverter.GetBytes(u.Mask).CopyTo(row, row.Length - 2);
+                            ms.Write(row);
+                        }
+                        data = Slice(ms.ToArray(), idx, ln);
+                    }
+                    else
+                    {
+                        var who = Roster.FirstOrDefault(u => u.Id == (text ? pending : param.ToString()));
+                        if (!text && idx == 0) pendingTag = BinaryPrimitives.ReadUInt16LittleEndian(h.AsSpan(8));
+                        if (who == null) code = 0;
+                        else if (cmd != Cmd.Enroll)
+                        {
+                            var (length, at) = text ? (0xBC, 20) : cmd == Cmd.UserName ? (Name.StartsWith("14") ? 0x14 : 0x0E, 0)
+                                : Name == "11" ? (0x40, 0x11) : (0xB0, 8);
+                            var d = new byte[length];
+                            var bytes = Encoding.ASCII.GetBytes(who.Name);
+                            bytes.AsSpan(0, Math.Min(bytes.Length, length - at)).CopyTo(d.AsSpan(at));
+                            data = Slice(d, idx, ln);
+                        }
+                        else
+                        {
+                            int header = text ? 0x24 : 0x18;
+                            var d = new byte[header + (pendingTag >= 10 ? 0x20 : 0x640)];
+                            if (pendingTag == 10) who.PasswordBytes.CopyTo(d, header);
+                            else d[header] = (byte)(pendingTag + 1);
+                            data = Slice(d, idx, ln);
+                        }
+                    }
+                }
+                else switch (cmd)
                 {
                     case Cmd.Login: if (param != CommunicationKey) code = 0; break;
                     case Cmd.Status:
@@ -149,7 +229,7 @@ public sealed class Simulator : IDisposable
                             BinaryPrimitives.WriteUInt16LittleEndian(data, 0x104);
                             BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(0x2e), 64);
                         }
-                        else { data = new byte[64]; Encoding.ASCII.GetBytes("{CommunicationInterfaceId:" + Dialect[Layout] + ",Serial:SIM0001}").CopyTo(data, 0); }
+                        else { data = new byte[64]; Encoding.ASCII.GetBytes("{CommunicationInterfaceId:" + Name + ",Serial:SIM0001}").CopyTo(data, 0); }
                         data = Slice(data, idx, ln);
                         break;
                     case Cmd.AdminLog: data = Slice(AdminLogData, idx, ln); break;

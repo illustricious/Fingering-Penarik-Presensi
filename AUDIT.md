@@ -1,5 +1,13 @@
 # Audit source Fingering — 19 November 2026
 
+## Semua dialek (baca) dan grafik dasbor, 9 Des 2026
+
+Pemilik melaporkan mesin IGD (10_1) kini berjalan (TERBUKTI menurut pemilik). Fitur baca user, nama, sidik jari, dan password ditambahkan untuk 10, 11, 11_1, 11_2, 12, 12_1, 12_2, 13, 14, 14_1 dari bongkar kelas CIFxx di FKAttend.dll: hanya lulus SIMULATOR, tidak ada mesinnya. Tulis/hapus dan log admin tetap khusus 13_1. Dasbor mendapat grafik per jam, kehadiran 14 hari, jam scan pertama, cara verifikasi, dan scan per mesin.
+
+## Dialek 10_1 (Revo-185BNC), 9 Des 2026
+
+Daftar user 0x97 pada 10_1 berisi 8 byte per data enroll (aktif, hak, nomor backup, 0, PIN u32); sebelumnya dibaca sebagai 13_1 sehingga muncul 0 user. Susunan ini dari bongkar FKAttend.dll dan cocok dengan potongan trace mesin asli. Nama (0xE8), sidik jari dan password (0x91) hanya dari DLL: lulus SIMULATOR, belum diuji di mesin. Penyandian password HS1 belum diketahui; aplikasi hanya menampilkan kandidat. Tulis/hapus tetap khusus 13_1.
+
 ## Metode verifikasi scanlog - 7 Desember 2026
 
 | Kode FK | Metode di riwayat | Bukti dan perlakuan |

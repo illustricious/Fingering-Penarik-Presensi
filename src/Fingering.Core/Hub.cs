@@ -292,7 +292,7 @@ public sealed partial class Hub
     public Job Passwords(long deviceId) => Session(deviceId, "tarik-password", async (d, c, info, j) =>
     {
         c.Cfg.Trace = null; // Halaman ini hanya mencatat status; jangan tampilkan payload user/enroll di konsol.
-        if (info.Dialect != "13_1") throw new FkException("tarik password baru didukung untuk dialek 13_1; mesin ini belum didukung");
+        if (!Features.CanReadPasswords(info.Dialect)) throw new FkException($"tarik password belum didukung untuk dialek \"{info.Dialect}\"");
         var users = await c.ReadUsers();
         var names = Store.Employees("").ToDictionary(e => e.Pin, e => e.Name);
         var reads = new List<PasswordRead>();
@@ -335,7 +335,7 @@ public sealed partial class Hub
             j.SetProgress(pdone++, users.Count);
             if (want.Count > 0 && !want.Contains(u.Id)) continue;
             if (u.Fingers == 0) { skipped++; continue; }
-            for (int b = 0; b < u.Fingers; b++)
+            foreach (var b in u.FingerSlots)
             {
                 try { Store.SaveTemplate(u.Id, d.Id, b, await c.EnrollData(u.Id, b)); saved++; }
                 catch (Exception e) when (e is FkException or TimeoutException) { fails++; j.Line($"   PIN {u.Id} jari {b}: gagal: {e.Message}"); }

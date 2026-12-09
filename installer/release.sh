@@ -10,8 +10,8 @@ if [[ "${GITHUB_REF:-}" == refs/tags/* && "${GITHUB_REF_NAME}" != "$tag" ]]; the
 fi
 cd artifacts/release
 expected=(
-  "Fingering-$version-win-x64.exe"
-  "Fingering-$version-win-arm64.exe"
+  "Fingering-$version-win-x64-setup.exe"
+  "Fingering-$version-win-arm64-setup.exe"
   "fingering_${version}_amd64.deb"
   "fingering-${version}-1.x86_64.rpm"
   "Fingering-$version-osx-x64.dmg"

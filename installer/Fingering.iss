@@ -1,8 +1,8 @@
 ; Installer Fingering (Inno Setup 6). Developer: illustricious.
-; Build:  powershell -File ..\publish.ps1 -SkipTests -Installer (framework-dependent + memanggil ISCC)
+; Build:  powershell -File ..\publish.ps1 -SkipTests -Installer (Windows x64; rilis x64 + ARM64: installer\windows\package.ps1)
 ; Hasil:  ..\..\Fingering-Setup-<versi>.exe (di folder induk "SOURCE CODE !!")
 ; - Satu installer EXE memasang aplikasi ke Program Files (butuh admin).
-; - Memakai .NET 10 Runtime (x64) dari sistem; setup berhenti bila belum terpasang.
+; - Self-contained: runtime .NET ikut dipasang, tidak perlu .NET di sistem.
 ; - Uninstaller disimpan di ProgramData, terpisah dari folder data pengguna.
 ; - Data TIDAK di folder program: database terenkripsi ada di %APPDATA%\illustricious\Fingering dan tidak ikut terhapus saat update.
 
@@ -11,6 +11,9 @@
 #endif
 #ifndef PayloadDir
   #define PayloadDir "..\artifacts\publish-installer-win-x64"
+#endif
+#ifndef MyArch
+  #define MyArch "x64compatible"
 #endif
 #define MyAppName "Fingering"
 #define MyAppPublisher "illustricious"
@@ -31,8 +34,8 @@ DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=admin
-ArchitecturesAllowed=x64compatible
-ArchitecturesInstallIn64BitMode=x64compatible
+ArchitecturesAllowed={#MyArch}
+ArchitecturesInstallIn64BitMode={#MyArch}
 UninstallFilesDir={commonappdata}\illustricious\Fingering\uninstall
 OutputDir=..\..
 OutputBaseFilename=Fingering-Setup-{#MyAppVersion}
@@ -51,17 +54,6 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
-[InstallDelete]
-; Sisa runtime dari instalasi self-contained lama akan mengganggu runtime sistem.
-Type: files; Name: "{app}\hostfxr.dll"
-Type: files; Name: "{app}\hostpolicy.dll"
-Type: files; Name: "{app}\coreclr.dll"
-Type: files; Name: "{app}\clr*.dll"
-Type: files; Name: "{app}\mscor*.dll"
-Type: files; Name: "{app}\System.*.dll"
-Type: files; Name: "{app}\Microsoft.Win32.*.dll"
-Type: files; Name: "{app}\netstandard.dll"
-
 [Files]
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
@@ -75,17 +67,6 @@ Filename: "{app}\{#MyAppExe}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; F
 [Code]
 const
   DataSubDir = '\illustricious\Fingering';
-
-function InitializeSetup(): Boolean;
-var
-  Rec: TFindRec;
-begin
-  Result := FindFirst(ExpandConstant('{commonpf64}\dotnet\shared\Microsoft.NETCore.App\10.*'), Rec);
-  if Result then
-    FindClose(Rec)
-  else
-    MsgBox('.NET 10 Runtime (x64) is required. Install it from https://dotnet.microsoft.com/download/dotnet/10.0 and run this setup again.', mbCriticalError, MB_OK);
-end;
 
 // Saat uninstall, tanya apakah data (database terenkripsi + vault + backup otomatis) ikut dihapus. Bawaan: TIDAK (data aman).
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

@@ -15,8 +15,36 @@ public static class MachinePassword
     const int PasswordDataOffset = 52;
     const int EncryptedPasswordLength = 12;
 
+    /// <summary>CIF10_1: record 80 byte, 16 byte sandi di offset 64 ("PWD_HS1"). Penyandiannya belum terbukti di mesin.</summary>
+    const int ShortRecordLength = 80;
+
+    public static bool IsRecordLength(int length) => length is PasswordRecordLength or ShortRecordLength or 56 or 68;
+
+    /// <summary>Dialek 11/12/14 (56 byte) dan 13 (68 byte): sandi HS3760 di 32 byte terakhir. Dari DLL, belum diuji di mesin.</summary>
+    static PasswordAnalysis AnalyzeMiddle(ReadOnlySpan<byte> raw)
+    {
+        var data = raw[^32..];
+        if (data.IndexOfAnyExcept((byte)0) < 0) return new(PasswordDataFormat.Empty, Diagnostic: $"Record {raw.Length} byte; field password kosong.");
+        return ReadNumericPassword(DecryptHs3760(data[..EncryptedPasswordLength])) is { } found
+            ? new(PasswordDataFormat.NumericTextCandidate, found, $"Record {raw.Length} byte; HS3760 menurut DLL, belum diuji di mesin.")
+            : new(PasswordDataFormat.Unknown, Diagnostic: $"Record {raw.Length} byte; HS3760 tidak cocok.");
+    }
+
+    static PasswordAnalysis AnalyzeShort(ReadOnlySpan<byte> raw)
+    {
+        var data = raw.Slice(64, 16);
+        if (data.IndexOfAnyExcept((byte)0) < 0) return new(PasswordDataFormat.Empty, Diagnostic: "Record 80 byte; field password kosong.");
+        var found = ReadNumericPassword(data) ?? ReadNumericPassword(DecryptHs3760(data[..EncryptedPasswordLength]))
+            ?? (data[4..].IndexOfAnyExcept((byte)0) < 0 ? ReadHs4720Password(data[..4]) : null);
+        return found is not null
+            ? new(PasswordDataFormat.NumericTextCandidate, found, "Record 80 byte (dialek 10_1); hasil tafsiran, cocokkan dengan password asli.")
+            : new(PasswordDataFormat.Unknown, Diagnostic: "Record 80 byte (dialek 10_1); sandi HS1 di offset 64 belum dikenali.");
+    }
+
     public static PasswordAnalysis Analyze(string pin, ReadOnlySpan<byte> raw)
     {
+        if (raw.Length == ShortRecordLength) return AnalyzeShort(raw);
+        if (raw.Length is 56 or 68) return AnalyzeMiddle(raw);
         if (raw.Length != PasswordRecordLength)
             return new(PasswordDataFormat.Unknown, Diagnostic: $"Panjang record {raw.Length} byte; yang diharapkan {PasswordRecordLength} byte.");
         if (Layouts.IdText(raw[..32]) != pin)
@@ -140,8 +168,8 @@ public sealed partial class Store
         if (reads.Select(r => r.Pin).Distinct(StringComparer.Ordinal).Count() != reads.Count)
             throw new InvalidDataException("daftar PIN mesin berisi duplikat");
         foreach (var read in reads)
-            if (read.Error == "" && read.HasPassword && read.Data?.Length != 84)
-                throw new InvalidDataException("rekaman password harus 84 byte");
+            if (read.Error == "" && read.HasPassword && !MachinePassword.IsRecordLength(read.Data?.Length ?? 0))
+                throw new InvalidDataException("panjang rekaman password tidak dikenal");
         lock (gate)
         {
             var previous = Query($"SELECT {PasswordColumns} FROM device_password p JOIN device d ON d.id=p.device_id WHERE p.device_id=@d",

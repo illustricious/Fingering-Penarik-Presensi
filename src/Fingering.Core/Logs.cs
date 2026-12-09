@@ -182,7 +182,7 @@ public static partial class LogPuller
             {
                 di.Ext = await c.ReadData(Cmd.Info, 1, di.ExtLen);
                 var m = DialectRe.Match(Encoding.Latin1.GetString(di.Ext));
-                if (m.Success) di.Dialect = m.Groups[1].Value;
+                if (m.Success) c.Dialect = di.Dialect = m.Groups[1].Value;
             }
             catch (Exception e) when (e is FkException or TimeoutException) { c.Trace($"   (blok info tambahan gagal dibaca: {e.Message})"); }
         }

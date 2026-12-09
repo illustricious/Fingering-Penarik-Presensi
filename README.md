@@ -25,7 +25,7 @@ Data berada di direktori ApplicationData pengguna, subfolder `illustricious/Fing
 
 Record 84 byte didekripsi dengan HS3760 (dan format HS4720 lama) dari `FKPwdEncDec.dll`. Dekripsi HS3760 sudah dicocokkan pemilik pada mesin asli (7 Desember 2026); format HS4720 lama belum. Hasil disimpan per mesin dalam database terenkripsi dan tidak ikut ekspor presensi.
 
-Installer Windows memerlukan **.NET 10 Runtime x64** di sistem.
+Installer Windows sudah membawa runtime .NET; tidak perlu memasang .NET.
 
 ## Build dan tes
 
@@ -33,7 +33,7 @@ Tampilan tab baru dengan data contoh:
 
 ![Tabel pegawai dengan kolom password, data contoh](docs/password-user-table.png)
 
-Prasyarat: .NET SDK 10. Paket portable menyertakan runtime .NET; installer Windows memakai runtime sistem.
+Prasyarat: .NET SDK 10. Semua paket rilis menyertakan runtime .NET.
 
 ```powershell
 dotnet test tests/Fingering.Tests -c Release
@@ -56,11 +56,11 @@ Workflow [Build packages](.github/workflows/build.yml) menjalankan tes, build da
 
 | Target | Hasil |
 |---|---|
-| Windows Intel/AMD x64 | `Fingering-1.3.0-win-x64.exe` (portable) |
-| Windows ARM64 | `Fingering-1.3.0-win-arm64.exe` (portable) |
-| Linux x64 | `fingering_1.3.0_amd64.deb`, `fingering-1.3.0-1.x86_64.rpm` |
-| Mac Apple Silicon | `Fingering-1.3.0-osx-arm64.dmg` |
-| Mac Intel | `Fingering-1.3.0-osx-x64.dmg` |
+| Windows Intel/AMD x64 | `Fingering-1.4.0-win-x64-setup.exe` (installer) |
+| Windows ARM64 | `Fingering-1.4.0-win-arm64-setup.exe` (installer) |
+| Linux x64 | `fingering_1.4.0_amd64.deb`, `fingering-1.4.0-1.x86_64.rpm` |
+| Mac Apple Silicon | `Fingering-1.4.0-osx-arm64.dmg` |
+| Mac Intel | `Fingering-1.4.0-osx-x64.dmg` |
 
 Setiap artifact paket menyertakan checksum SHA-256. Versi mengikuti `src/Fingering.App/Fingering.App.csproj`. DMG memakai tanda tangan **ad-hoc**, belum Developer ID/notarized; Gatekeeper dapat meminta persetujuan untuk aplikasi unduhan. Notarization memerlukan akun/sertifikat Apple Developer pemilik proyek.
 

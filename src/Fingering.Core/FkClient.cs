@@ -9,7 +9,7 @@ public static class Cmd
 {
     public const byte Info = 0x13, Login = 0x80, ReadNew = 0xA1, Mark = 0xA2, ReadAll = 0xA4, Status = 0xB4;
     public const byte Enroll = 0x91, UserList = 0x97, RangeSet = 0xAE, RangeRead = 0xAF, TimeGet = 0xB2, TimeSet = 0xB3;
-    public const byte Product = 0xC3, UserInfo = 0xE8, AdminLog = 0xA3;
+    public const byte Product = 0xC3, UserInfo = 0xE8, AdminLog = 0xA3, UserName = 0xC7;
     /// <summary>Hapus SEMUA log di mesin (FK_EmptyGeneralLogData, slot 0x64 CIF13_1; param 0, timeout 26 dtk). Belum diuji di mesin nyata.</summary>
     public const byte ClearLogs = 0xA8;
     /// <summary>Tulis/hapus data user (hasil bongkar CIF13_1; belum diuji di mesin nyata): 0x93 hapus satu data enroll, 0x96 hak akses,
@@ -45,6 +45,8 @@ public sealed class FkClient : IDisposable
     readonly CancellationToken ct;
     ushort seq;
     public uint LastVal;
+    /// <summary>Dialek mesin, diisi Info(). Menentukan format daftar user / enroll.</summary>
+    public string Dialect = "";
     byte[] buf = new byte[0];
 
     FkClient(FkConfig cfg, TcpClient tcp, CancellationToken ct)

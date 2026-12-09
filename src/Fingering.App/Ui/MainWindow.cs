@@ -251,6 +251,14 @@ public sealed partial class MainWindow : Window
         Stat("Log hari ini", s.Today.ToString("N0"), Neo.Pink);
         Stat("PIN tak dikenal", s.UnknownPins.ToString("N0"), Neo.Orange);
         root.Children.Add(wrap);
+        var g = App.Store.Charts(DateTime.Now);
+        Stat("Hadir hari ini", g.PresentToday.ToString("N0"), Neo.White);
+        var dayName = g.Day == DateTime.Today ? "hari ini" : $"{g.Day:dd/MM/yyyy} (hari terakhir yang ada log)";
+        root.Children.Add(Charts.Columns("Presensi per jam", $"Jumlah scan {dayName}.", g.Hourly, Neo.Pink, "scan"));
+        root.Children.Add(Charts.Columns("Kehadiran 14 hari", "Jumlah PIN berbeda yang scan per hari.", g.Daily, Neo.Green, "orang"));
+        root.Children.Add(Charts.Columns("Jam scan pertama", "Sebaran jam datang (scan pertama tiap orang per hari), 30 hari terakhir.", g.Arrival, Neo.Blue, "kali"));
+        root.Children.Add(Charts.Rows("Cara verifikasi", "30 hari terakhir.", g.Methods, Neo.Yellow, "scan"));
+        root.Children.Add(Charts.Rows("Scan per mesin", "30 hari terakhir.", g.Devices, Neo.Orange, "scan"));
         if (s.UnknownPins > 0)
             root.Children.Add(Neo.Card(Neo.Text($"{s.UnknownPins} PIN punya log tetapi belum ada di daftar pegawai. Buka MESIN → \"Tarik pegawai\" untuk melengkapi nama.", 13, FontWeight.Bold, Neo.Ink, true), Neo.White, 5, 14));
         return root;
