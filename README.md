@@ -9,7 +9,7 @@ Proyek independen milik illustricious, tidak berafiliasi dengan produsen Fingers
 - Uji koneksi, tarik seluruh log/rentang tanggal, sinkronisasi data baru, pantau jumlah log.
 - Kelola pegawai/shift, hitung keterlambatan/lupa absen, ekspor XLSX.
 - Deteksi metode verifikasi pada log FK yang dikenali: fingerprint, password, kartu, kombinasi dan kode wajah. Filter **Presensi** menurut metode, PIN/nama, mesin dan tanggal; buka **Rekap Password** untuk ringkasan per PIN. Kode cloud dipetakan terpisah sesuai protokol.
-- Tarik data password user (dialek FK `13_1`) di kolom **Password** menu **Pegawai**. Password user didekripsi, disamarkan sampai diminta, dan ditampilkan bersama pencarian PIN/nama serta status baca.
+- Tarik data password user (dialek FK `13_1` dan `10_1` terbukti; `10`-`14_1` lain dari bongkar DLL) di kolom **Password** menu **Pegawai**. Password user didekripsi, disamarkan sampai diminta, dan ditampilkan bersama pencarian PIN/nama serta status baca.
 - Database SQLCipher, kunci acak 256 bit, login dan kode pemulihan melalui vault AES-GCM.
 - Backup `.fingbak` terenkripsi dengan sandi terpisah, migrasi database lama.
 - Operasi hapus log/user dinonaktifkan secara bawaan, dengan pencadangan dan konfirmasi.
@@ -20,7 +20,7 @@ Data berada di direktori ApplicationData pengguna, subfolder `illustricious/Fing
 
 ## Password user
 
-1. Buka **PEGAWAI**, pilih mesin pada **Password dari mesin**, lalu tekan **TARIK PASSWORD**. Penarikan hanya membaca data mesin (dialek FK `13_1`).
+1. Buka **PEGAWAI**, pilih mesin pada **Password dari mesin**, lalu tekan **TARIK PASSWORD**. Penarikan hanya membaca data mesin.
 2. Kolom **PASSWORD** disamarkan; tekan **LIHAT** per baris. **DETAIL** menampilkan diagnosis dan data mentah bila dibuka secara sengaja.
 
 Record 84 byte didekripsi dengan HS3760 (dan format HS4720 lama) dari `FKPwdEncDec.dll`. Dekripsi HS3760 sudah dicocokkan pemilik pada mesin asli (7 Desember 2026); format HS4720 lama belum. Hasil disimpan per mesin dalam database terenkripsi dan tidak ikut ekspor presensi.
@@ -56,11 +56,11 @@ Workflow [Build packages](.github/workflows/build.yml) menjalankan tes, build da
 
 | Target | Hasil |
 |---|---|
-| Windows Intel/AMD x64 | `Fingering-1.4.0-win-x64-setup.exe` (installer) |
-| Windows ARM64 | `Fingering-1.4.0-win-arm64-setup.exe` (installer) |
-| Linux x64 | `fingering_1.4.0_amd64.deb`, `fingering-1.4.0-1.x86_64.rpm` |
-| Mac Apple Silicon | `Fingering-1.4.0-osx-arm64.dmg` |
-| Mac Intel | `Fingering-1.4.0-osx-x64.dmg` |
+| Windows Intel/AMD x64 | `Fingering-1.5.0-win-x64-setup.exe` (installer) |
+| Windows ARM64 | `Fingering-1.5.0-win-arm64-setup.exe` (installer) |
+| Linux x64 | `fingering_1.5.0_amd64.deb`, `fingering-1.5.0-1.x86_64.rpm` |
+| Mac Apple Silicon | `Fingering-1.5.0-osx-arm64.dmg` |
+| Mac Intel | `Fingering-1.5.0-osx-x64.dmg` |
 
 Setiap artifact paket menyertakan checksum SHA-256. Versi mengikuti `src/Fingering.App/Fingering.App.csproj`. DMG memakai tanda tangan **ad-hoc**, belum Developer ID/notarized; Gatekeeper dapat meminta persetujuan untuk aplikasi unduhan. Notarization memerlukan akun/sertifikat Apple Developer pemilik proyek.
 

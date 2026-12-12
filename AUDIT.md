@@ -1,5 +1,9 @@
 # Audit source Fingering — 19 November 2026
 
+## Kode verifikasi lama dan kecepatan tarik, 12 Des 2026
+
+Baris log lama dari jalur yang menyimpan kode metode terbungkus (mis. 268435456 = 0x10000000) kini dipetakan otomatis saat database dibuka. Kode lain yang belum dikenal tetap tampil sebagai tidak diketahui, lengkap dengan nilai heksanya. Tarik dari tanggal tertentu pada mesin yang menolak perintah rentang kini mencari bagian akhir log (pencarian biner) alih-alih membaca semuanya; ini TAFSIRAN (nomor potongan dianggap alamat) dan hanya lulus SIMULATOR. Penyebab lambatnya Revo-185BNC belum terbukti: konsol tarik kini mencatat waktu dan jumlah paket supaya bisa diukur di mesin asli.
+
 ## Semua dialek (baca) dan grafik dasbor, 9 Des 2026
 
 Pemilik melaporkan mesin IGD (10_1) kini berjalan (TERBUKTI menurut pemilik). Fitur baca user, nama, sidik jari, dan password ditambahkan untuk 10, 11, 11_1, 11_2, 12, 12_1, 12_2, 13, 14, 14_1 dari bongkar kelas CIFxx di FKAttend.dll: hanya lulus SIMULATOR, tidak ada mesinnya. Tulis/hapus dan log admin tetap khusus 13_1. Dasbor mendapat grafik per jam, kehadiran 14 hari, jam scan pertama, cara verifikasi, dan scan per mesin.

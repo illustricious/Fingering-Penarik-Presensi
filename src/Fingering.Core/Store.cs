@@ -28,10 +28,10 @@ public sealed record PunchRow(long Id, string Device, string Pin, string Name, s
     VerificationMethod Verification, string Source, string Protocol)
 {
     public string VerificationDetail =>
-        $"Kode mentah: {Verify?.ToString() ?? "kosong"} · Sumber: {Source} · Protokol: {Protocol}\n" +
-        (Verification != VerificationMethod.Unknown ? Verification.Label() :
-            Verify is null or 0 ? "Log ini tidak menyimpan kode metode yang dapat dipetakan." :
-            "Belum ada pemetaan terverifikasi untuk kode pada sumber dan protokol ini.");
+        (Verification != VerificationMethod.Unknown ? $"Metode: {Verification.Label()}" :
+            Verify is null or 0 ? "Metode: tidak diketahui\nMesin tidak menyimpan kode metode di log ini." :
+            "Metode: tidak diketahui\nKode ini belum ada di daftar pemetaan, bro.") +
+        $"\nKode mentah: {Verify?.ToString() ?? "kosong"}" + (Verify is > 255 ? $" (0x{Verify:X})" : "") + $"\nSumber: {Source} · Protokol: {Protocol}";
 }
 public sealed record Employee(long Id, string Pin, string Nip, string Name, int Status, string Shifts = "", string Group = "");
 public sealed record RunRow(long Id, string Device, string Started, string Finished, string Status, int Fetched, int Inserted, string Error);
@@ -92,6 +92,10 @@ public sealed partial class Store : IDisposable
             PRIMARY KEY(device_id,pin));");
         // Sampai 1.2.0 parser C48 menukar dua kolom: verify_mode berisi byte 43 dan inout_mode berisi kode metode (byte 47).
         // Kode metode bernilai >= 0x10, jadi baris tertukar mudah dikenali dan perbaikan ini aman diulang.
+        // Sampai 1.3.x sebagian jalur menyimpan kode metode "terbungkus" apa adanya (mis. 268435456 = 0x10000000 = jari); petakan ke kode biasa.
+        Exec(@"UPDATE punch SET verify_mode=CASE verify_mode WHEN 268435456 THEN 1 WHEN 536870912 THEN 2 WHEN 805306368 THEN 3
+                 WHEN 301989888 THEN 4 WHEN 318767104 THEN 5 WHEN 553648128 THEN 6 WHEN 822083584 THEN 7 WHEN 838860800 THEN 9 END
+               WHERE verify_mode IN (268435456,536870912,805306368,301989888,318767104,553648128,822083584,838860800)");
         Exec(@"UPDATE punch SET inout_mode=verify_mode,
                  verify_mode=CASE inout_mode WHEN 16 THEN 1 WHEN 32 THEN 2 WHEN 48 THEN 3 WHEN 18 THEN 4
                                              WHEN 19 THEN 5 WHEN 33 THEN 6 WHEN 49 THEN 7 WHEN 50 THEN 9 END

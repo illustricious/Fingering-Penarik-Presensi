@@ -35,6 +35,19 @@
       <Setter Property="Background" Value="#FFF4D6" />
     </Style>
 
+    <!-- tooltip seragam gaya neobrutalism: krem, garis hitam tebal, bayangan keras -->
+    <Style Selector="ToolTip">
+      <Setter Property="Background" Value="#FFF4D6" />
+      <Setter Property="BorderBrush" Value="#111111" />
+      <Setter Property="BorderThickness" Value="3" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Padding" Value="12,8" />
+      <Setter Property="Foreground" Value="#111111" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="FontWeight" Value="Bold" />
+      <Setter Property="MaxWidth" Value="380" />
+    </Style>
+    <Style Selector="ToolTip /template/ Border#PART_LayoutRoot"><Setter Property="BoxShadow" Value="4 4 0 0 #111111" /></Style>
     <Style Selector="Button.neo">
       <Setter Property="Background" Value="#FFD93D" />
       <Setter Property="Foreground" Value="#111111" />

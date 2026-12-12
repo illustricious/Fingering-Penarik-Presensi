@@ -221,10 +221,15 @@ public static partial class LogPuller
     }
 
     // Membaca count rekaman: sampel awal, pilih tata letak, baca penuh. locked != null = tanpa deteksi ulang.
+    /// <summary>Sampel awal untuk memilih tata letak; cukup beberapa ratus rekaman.</summary>
+    const int SampleMax = 6144;
+
+    const int Block = FkClient.Block;
+
     static async Task<(List<Punch> ps, Scored best, int skipped)> PullStream(FkClient c, byte cmd, int count, List<Layout> cands, PullOptions o, Scored? locked)
     {
         // Sampel minimal cukup untuk beberapa rekaman tata letak yang diduga (hasil kecil, mis. 3 log, tetap terdeteksi).
-        int sampleLen = Math.Min(Math.Max(count * 8, cands[0].Size * Math.Min(count, 4)), 16384);
+        int sampleLen = Math.Min(Math.Max(count * 8, cands[0].Size * Math.Min(count, 4)), SampleMax);
         byte[] sample = [];
         try { sample = await c.ReadData(cmd, 0, sampleLen); }
         catch (Exception e) when (e is FkException or TimeoutException) { throw new FkException($"baca sampel: {e.Message}"); }
@@ -245,7 +250,13 @@ public static partial class LogPuller
         if (size * count <= sample.Length) data = sample[..(size * count)];
         else
         {
-            try { data = await c.ReadData(cmd, 0, size * count); }
+            try
+            {
+                // Sampel berupa potongan utuh sejak awal: lanjutkan dari potongan berikutnya, jangan baca ulang dari nol.
+                data = sample.Length > 0 && sample.Length % Block == 0
+                    ? [.. sample, .. await c.ReadData(cmd, 0, size * count - sample.Length, sample.Length / Block)]
+                    : await c.ReadData(cmd, 0, size * count);
+            }
             catch (Exception e) when (e is FkException or TimeoutException) { throw new FkException($"baca log penuh: {e.Message}"); }
             o.Dump?.Invoke("log-" + best.L.Name, data);
         }
@@ -257,6 +268,7 @@ public static partial class LogPuller
     /// <summary>
     /// Menarik log. Mesin mengirim aliran byte yang sama berapa pun ukuran yang diminta, jadi: baca sampel awal,
     /// pilih tata letak yang menghasilkan tanggal masuk akal, baca seluruh log. Dengan From/To hanya rentang itu.
+    /// Revo-185BNC (10_1) terbukti membaca berurutan: nomor potongan diabaikan, jadi tidak bisa lompat ke akhir log.
     /// </summary>
     public static async Task<PullResult> PullLogs(this FkClient c, DeviceInfo? info, PullOptions o)
     {

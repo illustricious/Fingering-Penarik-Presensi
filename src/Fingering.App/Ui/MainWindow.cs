@@ -37,7 +37,7 @@ public sealed partial class MainWindow : Window
     Action<bool> setConsoleExpanded = _ => { };
 
     static readonly (string key, string label)[] Pages =
-    [("dasbor", "DASBOR"), ("mesin", "MESIN"), ("presensi", "PRESENSI"), ("pegawai", "PEGAWAI"), ("riwayat", "RIWAYAT"), ("setelan", "SETELAN")];
+    [("dasbor", "DASBOR"), ("mesin", "MESIN"), ("presensi", "PRESENSI"), ("pegawai", "PEGAWAI"), ("pantau", "PANTAU"), ("riwayat", "RIWAYAT"), ("setelan", "SETELAN")];
 
     public MainWindow(string user)
     {
@@ -216,6 +216,7 @@ public sealed partial class MainWindow : Window
             "mesin" => DevicesPage(),
             "presensi" => PunchesPage(),
             "pegawai" => EmployeesPage(),
+            "pantau" => WatchPage(),
             "riwayat" => RunsPage(),
             "setelan" => SettingsPage(),
             _ => DashboardPage(),
@@ -565,6 +566,70 @@ public sealed partial class MainWindow : Window
     }
 
     // ---- riwayat ----
+    DateTime watchDay = DateTime.Today, watchFrom = DateTime.Today.AddDays(-6), watchTo = DateTime.Today;
+
+    // ---- pantau: belum presensi + anomali ----
+    Control WatchPage()
+    {
+        var root = new StackPanel();
+        root.Children.Add(Heading("Pantau", "Siapa yang belum presensi dan pola yang janggal. Dihitung dari log yang sudah ditarik; untuk diperiksa, bukan vonis."));
+
+        var day = Neo.DatePicker(watchDay);
+        var bar = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
+        bar.Children.Add(Neo.Text("Hari:", 13, FontWeight.Black));
+        bar.Children.Add(day);
+        var absent = App.Store.NotPresent(watchDay);
+        var list = new StackPanel();
+        void Row(string a, string b, string c, bool head = false)
+        {
+            var g = new Grid { ColumnDefinitions = new ColumnDefinitions("90,*,150,170") };
+            string[] cs = [a, b, c.Length > 0 ? c : "", ""];
+            for (int i = 0; i < 3; i++) { var t = Neo.Text(cs[i], head ? 11 : 13, head ? FontWeight.Black : FontWeight.SemiBold); t.Margin = new Thickness(12, 6); Grid.SetColumn(t, i); g.Children.Add(t); }
+            list.Children.Add(new Border { Child = g, Background = head ? Neo.B(Neo.Yellow) : null, BorderBrush = Neo.B(Neo.Ink), BorderThickness = new Thickness(0, 0, 0, head ? 3 : 1.5) });
+        }
+        Row("PIN", "NAMA", "GRUP", true);
+        foreach (var r in absent) Row(r.Pin, r.Name, r.Group);
+        if (absent.Count == 0) list.Children.Add(new Border { Padding = new Thickness(14), Child = Neo.Text("Semua pegawai aktif sudah presensi. Mantap bro.", 14) });
+        bar.Children.Add(Neo.Btn("TAMPILKAN", () => { if (day.SelectedDate is { } d) { watchDay = d; Go("pantau"); } }, "yellow"));
+        bar.Children.Add(Neo.Btn("SALIN DAFTAR", async () =>
+        {
+            if (Clipboard != null) await Clipboard.SetTextAsync(string.Join("\n", absent.Select(a => $"{a.Pin}\t{a.Name}")));
+            Toast($"{absent.Count} nama disalin");
+        }, "white", absent.Count > 0));
+        root.Children.Add(bar);
+        root.Children.Add(Neo.Chip($"BELUM PRESENSI {watchDay:dd/MM/yyyy}: {absent.Count}", absent.Count == 0 ? Neo.Green : Neo.Orange, 13));
+        root.Children.Add(new Border { Height = 8 });
+        root.Children.Add(Neo.Card(list, Neo.White, 6, 0, 10));
+
+        root.Children.Add(new Border { Height = 22 });
+        var from = Neo.DatePicker(watchFrom); var to = Neo.DatePicker(watchTo);
+        var bar2 = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
+        bar2.Children.Add(Neo.Text("Anomali dari:", 13, FontWeight.Black)); bar2.Children.Add(from);
+        bar2.Children.Add(Neo.Text("sampai:", 13, FontWeight.Black)); bar2.Children.Add(to);
+        bar2.Children.Add(Neo.Btn("CARI ANOMALI", () =>
+        {
+            if (from.SelectedDate is { } a && to.SelectedDate is { } b && b >= a) { watchFrom = a; watchTo = b; Go("pantau"); }
+            else Toast("Rentang tanggal tidak valid");
+        }, "yellow"));
+        root.Children.Add(bar2);
+        var an = App.Store.Anomalies(watchFrom, watchTo);
+        var al = new StackPanel();
+        void ARow(AnomalyRow? r)
+        {
+            var g = new Grid { ColumnDefinitions = new ColumnDefinitions("110,70,*,165,*") };
+            string[] cs = r is null ? ["JENIS", "PIN", "NAMA", "WAKTU", "KETERANGAN"] : [r.Kind, r.Pin, r.Name == "" ? "-" : r.Name, r.At, r.Detail];
+            for (int i = 0; i < 5; i++) { var t = Neo.Text(cs[i], r is null ? 11 : 13, r is null ? FontWeight.Black : FontWeight.SemiBold); t.Margin = new Thickness(12, 6); t.TextTrimming = TextTrimming.CharacterEllipsis; Grid.SetColumn(t, i); g.Children.Add(t); }
+            al.Children.Add(new Border { Child = g, Background = r is null ? Neo.B(Neo.Yellow) : null, BorderBrush = Neo.B(Neo.Ink), BorderThickness = new Thickness(0, 0, 0, r is null ? 3 : 1.5) });
+        }
+        ARow(null);
+        foreach (var r in an.Take(500)) ARow(r);
+        if (an.Count == 0) al.Children.Add(new Border { Padding = new Thickness(14), Child = Neo.Text("Tidak ada yang janggal pada rentang ini.", 14) });
+        root.Children.Add(Neo.Chip($"ANOMALI: {an.Count}" + (an.Count > 500 ? " (500 teratas ditampilkan)" : ""), an.Count == 0 ? Neo.Green : Neo.Pink, 13));
+        root.Children.Add(new Border { Height = 8 });
+        root.Children.Add(Neo.Card(al, Neo.White, 6, 0, 10));
+        return root;
+    }
+
     Control RunsPage()
     {
         var root = new StackPanel();

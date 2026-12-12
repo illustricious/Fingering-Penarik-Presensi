@@ -217,7 +217,9 @@ public sealed partial class Hub
                         if (fn != "") j.Line($"data mentah disimpan di dump.db {fn} ({b.Length} byte)");
                     },
                 };
+                var clock = System.Diagnostics.Stopwatch.StartNew();
                 var res = await c.PullLogs(info, o);
+                j.Line($"waktu baca log: {clock.Elapsed.TotalSeconds:0.0} dtk, {c.Requests} paket ke mesin, {res.Count} log di mesin");
                 fetched = res.Punches.Count;
                 inserted = Store.InsertPunches(d.Id, runId, "pull", res.Punches);
                 j.Line($"== tersimpan: {inserted} rekaman baru dari {fetched} (sisanya sudah ada)");

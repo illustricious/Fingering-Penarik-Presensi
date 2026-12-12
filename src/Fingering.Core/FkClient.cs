@@ -45,6 +45,8 @@ public sealed class FkClient : IDisposable
     readonly CancellationToken ct;
     ushort seq;
     public uint LastVal;
+    /// <summary>Jumlah paket permintaan yang dikirim (untuk menghitung kecepatan tarik).</summary>
+    public int Requests;
     /// <summary>Dialek mesin, diisi Info(). Menentukan format daftar user / enroll.</summary>
     public string Dialect = "";
     byte[] buf = new byte[0];
@@ -135,7 +137,7 @@ public sealed class FkClient : IDisposable
     {
         for (int attempt = 0; attempt < 3; attempt++)
         {
-            seq++;
+            seq++; Requests++;
             if (seq == 0) seq = 1;
             var frame = new byte[Header + (data is { Length: > 0 } ? 4 + data.Length : 0)];
             frame[0] = 0x55; frame[1] = 0xAA; frame[2] = (byte)Cfg.Machine; frame[3] = cmd;
@@ -175,8 +177,8 @@ public sealed class FkClient : IDisposable
 
     TimeSpan ReadTimeout => Cfg.Timeout * (Cfg.Port / 5001 + 1) * 2; // kelipatan timeout seperti pustaka asli
 
-    /// <summary>Baca size byte dengan perintah cmd, per potongan 1024 byte.</summary>
-    public async Task<byte[]> ReadData(byte cmd, uint param, int size)
+    /// <summary>Baca size byte dengan perintah cmd, per potongan 1024 byte, mulai dari potongan nomor startBlock.</summary>
+    public async Task<byte[]> ReadData(byte cmd, uint param, int size, int startBlock = 0)
     {
         if (size < 0 || size > Block * 65536) throw new FkException("ukuran data mesin di luar batas protokol (maksimal 64 MiB)");
         using var ms = new MemoryStream(size);
@@ -184,7 +186,7 @@ public sealed class FkClient : IDisposable
         {
             int n = Math.Min(size - off, Block);
             (byte code, uint val, byte[]? payload) r;
-            try { r = await Request(cmd, param, (ushort)LastVal, (ushort)idx, (ushort)n, null, n, ReadTimeout); }
+            try { r = await Request(cmd, param, (ushort)LastVal, (ushort)(idx + startBlock), (ushort)n, null, n, ReadTimeout); }
             catch (Exception e) when (e is FkException or TimeoutException)
             { throw new FkException($"baca potongan {idx} (offset {off}/{size}): {e.Message}"); }
             if (r.code != 1) throw new FkException($"baca potongan {idx}: mesin menolak (kode {r.code:X2})");
